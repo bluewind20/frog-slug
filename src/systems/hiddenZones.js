@@ -5,6 +5,7 @@ import { logEvent } from './setPieces.js';
 import { canEnterZone, enterHiddenZone, exitHiddenZone, registerFormPredicate } from './routes.js';
 import { collectHiddenItem, FORM_COLLECTIBLES } from './codex.js';
 import { exitForm, FORM_CFG } from './frogForms.js';
+import { getStageHiddenZones } from '../stages/index.js';
 import { isBurrowed, forceEmerge } from './vehicles.js';
 
 // W6-M7 S2b: vehicle predicates ('vehicle:<type>'): player rides that vehicle.
@@ -20,7 +21,7 @@ export function initHiddenZones(game) {
   game.hiddenZone = { id: null, active: false, cooldown: 0, stash: null, room: null, fadeT: 0, relic: null };
   game.zoneCam = null;
   const campaign = !game.mode || game.mode.type === 'campaign';
-  game.zoneDefs = campaign ? [...(game.stage?.hiddenZones || []), ...(game.stage?.vehicleZones || [])].map((z) => ({ ...z, opened: false })) : [];
+  game.zoneDefs = campaign ? getStageHiddenZones(game.stage).map((z) => ({ ...z, opened: false })) : [];
   // The pipe mouth is a pure entry marker: pull it out of game.props so bullets/tongue cannot break it.
   for (const z of game.zoneDefs) {
     if (z.entry !== 'pipe') continue;

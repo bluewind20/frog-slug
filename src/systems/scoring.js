@@ -1,4 +1,5 @@
 // T3: Combo Multiplier, Assist Discount, Stage Rank (S/A/B/C), 5 Medals & Tadpole Coins
+import { countStageHiddenZones } from '../stages/index.js';
 
 export const SCORING_CFG = {
   COMBO_WINDOW: 2.5,
@@ -139,13 +140,10 @@ export function computeStageClearSummary(game) {
     medals.push('special');
   }
 
-  // W6-M8 S6: forms entered this run + hidden-zone relics of this stage
+  // W6-M8 S6 + unified hidden zones (form hiddenZones + vehicleZones)
   const fe = game.formStats?.entered || {};
   const formsUsed = Object.keys(fe).filter((k) => (fe[k] || 0) > 0);
-  const hz = Array.isArray(game.stage?.hiddenZones) ? game.stage.hiddenZones : [];
-  const owned = Array.isArray(game.save?.codex?.collectibles) ? game.save.codex.collectibles : [];
-  const hiddenTotal = hz.length;
-  const hiddenFound = hz.filter((z) => (z.room?.relic?.id || z.relic?.id) && owned.includes(z.room?.relic?.id || z.relic?.id)).length;
+  const { found: hiddenFound, total: hiddenTotal } = countStageHiddenZones(game.stage, game.save);
 
   const baseCoins = Math.floor(stageScore / 2000) + (SCORING_CFG.RANK_COINS[rank] || 10);
 

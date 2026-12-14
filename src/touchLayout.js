@@ -140,6 +140,28 @@ export function initTouchLayout() {
     label();
     panel.appendChild(fb);
 
+    // 画质档位 / 清除 lowperf 手动恢复入口（R-03）
+    const qb = document.createElement('button');
+    qb.id = 'btn-quality'; qb.type = 'button'; qb.className = 'mini-btn';
+    const syncQualityLabel = () => {
+      const p = window.__FROG_SLUG__?.perf;
+      if (!p) { qb.textContent = '画质: 2x'; return; }
+      qb.textContent = p.lowPerfFlag ? `画质: ${p.tier}x(重置)` : `画质: ${p.tier}x`;
+    };
+    qb.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const gov = window.__FROG_SLUG__?.perfGovernor;
+      if (!gov) return;
+      if (gov.stats.lowPerfFlag || gov.stats.tierIndex >= 2) {
+        gov.resetQuality();
+      } else {
+        gov.setTier(gov.stats.tierIndex + 1);
+      }
+      syncQualityLabel();
+      fill();
+    });
+    panel.appendChild(qb);
+
     // 诊断行：版本 / 显示模式 / 全屏 / 视口 / 安全区 —— 真机截图即可定位白边、缓存等问题
     const diag = document.createElement('div');
     diag.id = 'touch-diag';
@@ -164,13 +186,18 @@ export function initTouchLayout() {
       } catch (e) { return ''; }
     };
     const mode = () => ['fullscreen', 'standalone', 'minimal-ui', 'browser'].find((m) => matchMedia(`(display-mode: ${m})`).matches) || '?';
+    const perfDiag = () => {
+      const p = window.__FROG_SLUG__?.perf;
+      return p ? ` · 画质${p.tier}x${p.lowPerfFlag ? '(lowperf)' : ''}` : '';
+    };
     const fill = () => {
+      syncQualityLabel();
       const cs = getComputedStyle(probe);
       const sa = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map((x) => parseInt(x, 10) || 0).join('/');
       const vv = window.visualViewport;
       diag.textContent = `版本 ${ver || '无缓存'} · ${mode()} · 全屏:${isFs() ? '是' : '否'} · ` +
         `视口 ${innerWidth}×${innerHeight}${vv ? ` (vv ${Math.round(vv.width)}×${Math.round(vv.height)}+${Math.round(vv.offsetTop)})` : ''} ` +
-        `屏 ${screen.width}×${screen.height} @${devicePixelRatio} · 安全区 ${sa}` + audioDiag();
+        `屏 ${screen.width}×${screen.height} @${devicePixelRatio} · 安全区 ${sa}` + perfDiag() + audioDiag();
     };
     gear && gear.addEventListener('click', () => setTimeout(fill, 50));
     fill();

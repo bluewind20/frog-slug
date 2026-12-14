@@ -4,7 +4,7 @@ import { VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from '../constants.js';
 import { FUSION_WEAPONS } from './fusion.js';
 import { STAGE_ENV_STORIES, SISTER_LORE, getTotalSisterNotesCount } from './envNarrative.js';
 import { startComicCutscene } from './narrative.js';
-import { STAGE_DEF_MAP } from '../stages/index.js';
+import { STAGE_DEF_MAP, countAllHiddenZones } from '../stages/index.js';
 import { drawRouteIcon } from './routes.js';
 import { isTouchFont } from '../render/fontScale.js';
 
@@ -383,11 +383,11 @@ export function renderCodexOverlay(ctx, game) {
     ROUTE_CODEX_STAGES.forEach((st, i) => {
       const rd = STAGE_DEF_MAP[st.id]?.routes;
       const rec = game.save?.stages?.[st.id]?.routes;
-      const by = 162 + i * 76;
+      const by = 156 + i * 71;
       ctx.fillStyle = '#d6e4f2';
       ctx.font = '700 13px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(st.label, 126, by + 12);
+      ctx.fillText(st.label, 126, by + 13);
       ['A', 'B'].forEach((k, j) => {
         const bx = 126 + j * 356;
         const meta = rd ? (k === 'A' ? rd.A : rd.B) : null;
@@ -396,40 +396,42 @@ export function renderCodexOverlay(ctx, game) {
         ctx.fillStyle = done ? '#1c2b22' : '#121820';
         ctx.strokeStyle = done ? col : '#3a4654';
         ctx.lineWidth = 1.5;
-        ctx.fillRect(bx, by + 20, 336, 44);
-        ctx.strokeRect(bx, by + 20, 336, 44);
+        ctx.fillRect(bx, by + 18, 336, 42);
+        ctx.strokeRect(bx, by + 18, 336, 42);
         ctx.save();
         ctx.fillStyle = done ? col : '#56626f';
         ctx.strokeStyle = done ? col : '#56626f';
         ctx.lineWidth = 2;
-        drawRouteIcon(ctx, done ? meta?.icon : 'minecart', bx + 28, by + 42, game.assets?.images, 32, done ? 1 : 0.35);
+        drawRouteIcon(ctx, done ? meta?.icon : 'minecart', bx + 28, by + 39, game.assets?.images, 30, done ? 1 : 0.35);
         ctx.restore();
         ctx.fillStyle = done ? col : '#6c7a89';
         ctx.font = '700 14px "Microsoft YaHei", sans-serif';
         ctx.textAlign = 'left';
-        ft(ctx, `路线 ${k}：${done ? (meta?.name || '???') : '???'}`, bx + 60, by + 38, 268);
+        ft(ctx, `路线 ${k}：${done ? (meta?.name || '???') : '???'}`, bx + 58, by + 35, 270);
         ctx.fillStyle = '#9bb2c8';
         ctx.font = '400 11px "Microsoft YaHei", sans-serif';
-        ft(ctx, done ? '已探索' : '未探索 · 通关该路线解锁', bx + 60, by + 56, 268);
+        ft(ctx, done ? '已探索' : '未探索 · 通关该路线解锁', bx + 58, by + 52, 270);
       });
     });
-    // W6-M8: hidden zones found
-    const stagesRec = game.save?.stages || {};
-    let hzFound = 0;
-    for (const k of Object.keys(stagesRec)) {
-      const h = stagesRec[k]?.hidden;
-      if (h && typeof h === 'object') hzFound += Object.values(h).filter((v) => v === true).length;
-    }
-    ctx.fillStyle = hzFound >= 3 ? '#9fe6ff' : '#8fa3b8';
-    ctx.font = '700 14px "Microsoft YaHei", sans-serif';
-    if (isTouchFont()) {
-      // 触屏：与最后一行路线框重叠，改放到该行标题右侧空白处
-      ctx.textAlign = 'right';
-      ctx.fillText(`隐藏区 ${Math.min(3, hzFound)}/3`, 462, 402);
-    } else {
-      ctx.textAlign = 'left';
-      ctx.fillText(`隐藏区 ${Math.min(3, hzFound)}/3`, 126, 430);
-    }
+    // Unified hidden zones footer bar (dedicated non-overlapping row for both desktop & touch)
+    const hzStats = countAllHiddenZones(game.save);
+    const hzComplete = hzStats.total > 0 && hzStats.found >= hzStats.total;
+    ctx.fillStyle = hzComplete ? 'rgba(24, 52, 68, 0.85)' : 'rgba(18, 28, 40, 0.85)';
+    ctx.strokeStyle = hzComplete ? '#6ee0ff' : '#3a4c62';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(126, 440, 692, 30, 6);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = hzComplete ? '#9fe6ff' : '#c6d8ea';
+    ctx.font = '700 13px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'left';
+    ft(ctx, `隐藏区已发现 ${hzStats.found}/${hzStats.total}`, 140, 460, 260);
+    ctx.fillStyle = '#8fa8c2';
+    ctx.font = '400 12px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'right';
+    ft(ctx, `变身隐藏区 ${hzStats.formFound}/${hzStats.formTotal} · 载具隐藏区 ${hzStats.vehicleFound}/${hzStats.vehicleTotal}`, 804, 460, 400);
+    ctx.textAlign = 'left';
   } else if (cx.tab === 'sisters') {
     const savedNotes = Array.isArray(game.save?.codex?.sisterNotes) ? game.save.codex.sisterNotes : [];
     const totalNotes = getTotalSisterNotesCount();

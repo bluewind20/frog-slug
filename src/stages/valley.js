@@ -178,7 +178,7 @@ export default {
       isolation: { hideStageMidBg: true },
       // S4: single-track minecart dash (src/mechanics/segments/minecart.js); mid-boss lock ends before fromX
       segment: {
-        type: 'mine_dash', fromX: 5450, toX: 6500, speed: 300,
+        type: 'mine_dash', fromX: 5450, toX: 6500, speed: 330,
         stations: [
           { x: 5800, spawns: [{ type: 'pyro' }, { type: 'rifle' }] },
           { x: 6150, spawns: [{ type: 'charger' }, { type: 'bazooka' }] },
@@ -210,7 +210,7 @@ export default {
           id: 'v_mine_boss', beat: 'climax', triggerX: 4680, lockCamX: 4720, isMidBossZone: true,
           bannerTitle: 'MID-BOSS ALERT!!', bannerSub: '钻岩工头堵住了矿道！',
           spawns: [
-            { type: 'turret', x: 5160, y: GROUND_Y, isMidBoss: true, midBossHp: 14, midBossName: '钻岩工头' },
+            { type: 'turret', x: 5160, y: GROUND_Y, isMidBoss: true, midBossHp: 38, midBossName: '钻岩工头' },
             { type: 'pyro', x: 5240, y: GROUND_Y, delay: 0.8 },
           ],
         },

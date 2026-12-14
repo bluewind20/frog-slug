@@ -337,6 +337,7 @@ export class FrogSlugGame {
   }
 
   returnToTitle() {
+    this.perfGovernor?.tryRaise?.();
     exitModeToTitle(this);
   }
 
@@ -404,6 +405,7 @@ export class FrogSlugGame {
   }
 
   goToStage(index, preserveCampaign = false) {
+    this.perfGovernor?.tryRaise?.();
     const idx = Math.max(0, Math.min(STAGES.length - 1, index));
     this.selectedStage = idx;
     this.startNewGame(idx, preserveCampaign);
@@ -857,8 +859,9 @@ export class FrogSlugGame {
       if (this.mode?.type === 'arcade' && this.mode.arcade) this.mode.arcade.runTime = (this.mode.arcade.runTime || 0) + dt;
       this.stageElapsedTime += dt;
       updateScoring(this, dt);
+      const prevTimer = this.timer;
       this.timer = Math.max(0, this.timer - dt * 0.36);
-      if (this.timer <= 0) this.hurtPlayer(999);
+      if (this.timer <= 0 && prevTimer > 0) this._handleTimeUp();
     }
 
     this._updateEnvParticles(dt);
@@ -4016,6 +4019,22 @@ export class FrogSlugGame {
   }
 
   // opts.heavy: explosion / cannon / boss move / charge hit. Only matters while riding a vehicle (3-cell durability).
+  // R-08: explicit TIME UP penalty — deducts 1 life once and resets timer on respawn instead of loop-killing every 2.4s.
+  _handleTimeUp() {
+    if (this.debugGodMode || this.state !== 'playing') return;
+    const p = this.player;
+    this.banner = { title: 'TIME UP!!', sub: '倒计时耗尽！抓紧冲刺！', timer: 2.2 };
+    this.particles?.addPopup(p.x, p.y - 108, 'TIME UP!!', '#ff4d4d', 1.6);
+    if (p.form) exitForm(this, 'death');
+    if (p.inSlug && this.slug.active) this._ejectFromSlug(true);
+    p.shield = 0;
+    p.invuln = 0;
+    this.hurtPlayer(999);
+    if (this.state === 'playing' && p.lives > 0) {
+      this.timer = 60;
+    }
+  }
+
   hurtPlayer(dmg, opts = {}) {
     const p = this.player;
     if (this.debugGodMode || p.invuln > 0 || this.state !== 'playing') return;

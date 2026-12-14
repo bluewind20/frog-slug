@@ -28,6 +28,68 @@ const btnStages = document.getElementById('btn-stages');
 const btnCrt = document.getElementById('btn-crt');
 const btnMute = document.getElementById('btn-mute');
 const btnPause = document.getElementById('btn-pause');
+const btnDeskFs = document.getElementById('desk-fullscreen');
+const arcadeShell = document.getElementById('arcade-shell');
+const topBarEl = document.querySelector('.top-bar');
+const bottomBarEl = document.querySelector('.bottom-bar');
+
+// Keep desktop 16:9 canvas strictly undistorted across all window heights/widths and wrap changes.
+function syncDesktopLayout() {
+  if (IS_TOUCH_DEV || !arcadeShell) return;
+  const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  document.body.classList.toggle('desktop-fs', fs);
+  const maxOuterW = fs ? Math.max(320, window.innerWidth - 8) : Math.min(1440, Math.floor(window.innerWidth * 0.98));
+  const maxOuterH = fs ? Math.max(220, window.innerHeight - 8) : Math.floor(window.innerHeight * 0.96);
+  const border = 6;
+  const calc = () => {
+    const topH = topBarEl ? Math.ceil(topBarEl.getBoundingClientRect().height) : 38;
+    const botH = bottomBarEl ? Math.ceil(bottomBarEl.getBoundingClientRect().height) : 36;
+    const maxCanvasW = Math.max(320, maxOuterW - border);
+    const maxCanvasH = Math.max(180, maxOuterH - topH - botH - border);
+    let cw = maxCanvasW;
+    let ch = (cw * 9) / 16;
+    if (ch > maxCanvasH) {
+      ch = maxCanvasH;
+      cw = (ch * 16) / 9;
+    }
+    cw = Math.floor(cw);
+    ch = Math.round((cw * 9) / 16);
+    const frameW = Math.min(maxOuterW, Math.max(cw + border, Math.min(maxOuterW, 560)));
+    arcadeShell.style.setProperty('--frame-w', `${frameW}px`);
+    arcadeShell.style.setProperty('--canvas-w', `${cw}px`);
+    arcadeShell.style.setProperty('--canvas-h', `${ch}px`);
+  };
+  calc();
+  // Second pass handles cases where changing frame width causes top/bottom bars to wrap/unwrap.
+  calc();
+}
+
+if (!IS_TOUCH_DEV) {
+  syncDesktopLayout();
+  window.addEventListener('resize', () => { syncDesktopLayout(); syncCanvasResolution(); });
+  const syncFsLabel = () => {
+    const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    if (btnDeskFs) btnDeskFs.textContent = fs ? '退出全屏' : '全屏';
+    syncDesktopLayout();
+    syncCanvasResolution();
+  };
+  document.addEventListener('fullscreenchange', syncFsLabel);
+  document.addEventListener('webkitfullscreenchange', syncFsLabel);
+  if (btnDeskFs) {
+    btnDeskFs.addEventListener('click', () => {
+      const fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+      if (fs) {
+        (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+      } else {
+        const el = document.documentElement;
+        const p = (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el);
+        if (p && p.catch) p.catch(() => {});
+      }
+      btnDeskFs.blur();
+      canvas.focus();
+    });
+  }
+}
 
 // Hi-DPI backing store: render the 960x540 logical view at the canvas' real on-screen pixel size
 // (capped at 3x) instead of stretching a 960x540 bitmap, so text/UI/VFX stay sharp.
