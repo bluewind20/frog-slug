@@ -2,14 +2,13 @@
 // Layout itself is CSS under body.is-touch; this file only flags the body and wires the gear panel.
 import { canOfferGrassToEmperor } from './systems/narrative.js';
 import { hasAbility } from './systems/frogAbilities.js';
+import { IS_TOUCH_DEV } from './touchDetect.js';
 
 const TOUCH_DEFAULTS_KEY = 'frogslug_touch_defaults_v1';
 const BATTLE_STATES = new Set(['playing', 'paused']);
 
 export function initTouchLayout() {
-  const forced = /[?&]touch=1\b/.test(location.search);
-  const coarse = window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
-  if (!forced && !coarse) return;
+  if (!IS_TOUCH_DEV) return;
   document.body.classList.add('is-touch');
 
   const gear = document.getElementById('touch-gear');

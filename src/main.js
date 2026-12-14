@@ -11,6 +11,7 @@ import { VEHICLE_DEFS, vehicleDef, describeVehicle } from './systems/vehicles.js
 import { spawnSkit } from './systems/idleSkits.js';
 import { breakBossPart, bossHitTest } from './bosses/bossParts.js';
 import { initTouchLayout } from './touchLayout.js';
+import { IS_TOUCH_DEV } from './touchDetect.js';
 import { installFontScale } from './render/fontScale.js';
 import { createPerfGovernor, PERF_TIERS } from './perfGovernor.js';
 import { applyHpTier, getHpTier, getHpTierId } from './systems/hpTier.js';
@@ -32,7 +33,6 @@ const btnPause = document.getElementById('btn-pause');
 // (capped at 3x) instead of stretching a 960x540 bitmap, so text/UI/VFX stay sharp.
 // P4 -> parity #2: touch devices render at up to 2.0x (GPU raster handles it); perfGovernor steps the cap down
 // (2.0 -> 1.5 -> 1.0 -> 0.75) only when real frame rate drops. Desktop logic is unchanged (cap 3, floor 1, no governor).
-const IS_TOUCH_DEV = /[?&]touch=1(&|$)/.test(location.search) || !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
 const MAX_RENDER_SCALE = IS_TOUCH_DEV ? PERF_TIERS[0] : 3;
 function naturalScale() {
   const rect = canvas.getBoundingClientRect();
