@@ -159,7 +159,7 @@ export function initTouchLayout() {
         const ms = (x) => (x ? Math.round(x * 1000) : '?');
         const voices = Object.values(a._voiceLoadedFrom || {});
         const mp3 = voices.filter((u) => u.endsWith('.mp3')).length;
-        return c ? ` · 声音 ${c.state} ${c.sampleRate}Hz 缓冲${ms(c.baseLatency)}/${ms(c.outputLatency)}ms 播报${mp3}mp3/${voices.length}` +
+        return c ? ` · 声音 ${c.state} ${c.sampleRate}Hz 缓冲${ms(c.baseLatency)}/${ms(c.outputLatency)}ms BGM:${a.bgmBackend || '-'} 播报${mp3}mp3/${voices.length}` +
           ` 坏${Object.keys(a._voiceBad || {}).length} 复音峰${a.sfxPeak || 0}` : ' · 声音 未创建';
       } catch (e) { return ''; }
     };

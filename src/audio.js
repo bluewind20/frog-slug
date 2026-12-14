@@ -465,11 +465,36 @@ export class ArcadeAudio {
     this._sfxVoices = [];
     this.sfxPeak = 0;
     this.sfxStolen = 0;
+    this.nodesDisconnected = 0;
     this.unlockCount = 0;
     this._unlockOn = false;
     this._unlockFn = null;
     this._voiceFormat = (MOBILE_AUDIO || (typeof document !== 'undefined' && !canPlayOggOpus())) ? 'mp3' : 'ogg';
+    this._voiceQueue = [];
+    this._voiceInFlight = 0;
+    // Mobile pre-rendered BGM loop buffer state (eliminates ~110 live WebAudio nodes/sec on WebKit)
+    this.bgmBackend = MOBILE_AUDIO ? 'buffer' : 'sequencer';
+    this._bgmBufCache = new Map();
+    this._bgmBufSrc = null;
+    this._bgmBufGain = null;
+    this._bgmToken = 0;
+    this._bgmPendingBuf = null;
+    this._liveBgmBusReady = false;
     if (MOBILE_AUDIO && typeof document !== 'undefined') this.installUnlock();
+  }
+
+  _autoDisconnect(endSrc, nodes) {
+    if (!endSrc) return;
+    const prev = endSrc.onended;
+    endSrc.onended = () => {
+      if (prev) try { prev(); } catch (e) { /* ignore */ }
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (!n) continue;
+        try { n.disconnect(); } catch (e) { /* ignore */ }
+      }
+      this.nodesDisconnected += nodes.length;
+    };
   }
 
   // ---------- iOS / touch unlock ----------
@@ -517,15 +542,55 @@ export class ArcadeAudio {
       const src = ctx.createBufferSource();
       src.buffer = b;
       src.connect(ctx.destination);
+      this._autoDisconnect(src, [src]);
       src.start(0);
     } catch (e) { /* ignore */ }
-    if (ctx.state === 'running') this._removeUnlock();
+    if (ctx.state === 'running') {
+      this._removeUnlock();
+      this._flushPendingBgm();
+    }
   }
 
   _onCtxState() {
     const st = this.ctx && this.ctx.state;
-    if (st === 'running') this._removeUnlock();
-    else if (st && st !== 'closed') this.installUnlock(); // 'suspended' or iOS 'interrupted'
+    if (st === 'running') {
+      this._removeUnlock();
+      this._flushPendingBgm();
+    } else if (st && st !== 'closed') {
+      this.installUnlock(); // 'suspended' or iOS 'interrupted'
+    }
+  }
+
+  _ensureLiveBgmBus() {
+    if (this._liveBgmBusReady || !this.ctx || !this.bgmGain) return;
+    this._liveBgmBusReady = true;
+    // Punchy Neo Geo Arcade Master Compressor for live BGM bus
+    this.bgmComp = this.ctx.createDynamicsCompressor();
+    this.bgmComp.threshold.value = -16;
+    this.bgmComp.knee.value = 18;
+    this.bgmComp.ratio.value = 5;
+    this.bgmComp.attack.value = 0.004;
+    this.bgmComp.release.value = 0.14;
+    this.bgmComp.connect(this.bgmGain);
+    for (const k of Object.keys(this.bgmTracks || {})) {
+      try { this.bgmTracks[k].disconnect(); } catch (e) { /* ignore */ }
+      this.bgmTracks[k].connect(this.bgmComp);
+    }
+    // Warm Stereo Slapback / Arcade Hall Echo Send
+    this.echoIn = this.ctx.createGain();
+    this.echoIn.gain.value = 0.24;
+    const delay = this.ctx.createDelay(0.5);
+    delay.delayTime.value = 0.175;
+    const echoFilter = this.ctx.createBiquadFilter();
+    echoFilter.type = 'lowpass';
+    echoFilter.frequency.value = 2400;
+    const fb = this.ctx.createGain();
+    fb.gain.value = 0.24;
+    this.echoIn.connect(delay);
+    delay.connect(echoFilter);
+    echoFilter.connect(fb);
+    fb.connect(delay);
+    echoFilter.connect(this.bgmComp);
   }
 
   ensureContext() {
@@ -551,44 +616,24 @@ export class ArcadeAudio {
       this.masterGain.gain.value = this.muted ? 0 : 0.68;
       this.masterGain.connect(this.ctx.destination);
 
-      // Punchy Neo Geo Arcade Master Compressor for BGM bus
-      this.bgmComp = this.ctx.createDynamicsCompressor();
-      this.bgmComp.threshold.value = -16;
-      this.bgmComp.knee.value = 18;
-      this.bgmComp.ratio.value = 5;
-      this.bgmComp.attack.value = 0.004;
-      this.bgmComp.release.value = 0.14;
-
       this.bgmGain = this.ctx.createGain();
       this.bgmGain.gain.value = 0.34;
-      this.bgmComp.connect(this.bgmGain);
       this.bgmGain.connect(this.masterGain);
       this.bgmTracks = {};
       for (const k of ['drums', 'bass', 'chords', 'lead', 'brass', 'layer']) {
         const tg = this.ctx.createGain();
         tg.gain.value = 1;
-        tg.connect(this.bgmComp);
+        tg.connect(this.bgmGain);
         this.bgmTracks[k] = tg;
       }
 
-      // Warm Stereo Slapback / Arcade Hall Echo Send
-      this.echoIn = this.ctx.createGain();
-      this.echoIn.gain.value = 0.24;
-      const delay = this.ctx.createDelay(0.5);
-      delay.delayTime.value = 0.175;
-      const echoFilter = this.ctx.createBiquadFilter();
-      echoFilter.type = 'lowpass';
-      echoFilter.frequency.value = 2400;
-      const fb = this.ctx.createGain();
-      fb.gain.value = 0.24;
-      this.echoIn.connect(delay);
-      delay.connect(echoFilter);
-      echoFilter.connect(fb);
-      fb.connect(delay);
-      echoFilter.connect(this.bgmComp);
+      // Desktop uses the live BGM bus (compressor + feedback echo) directly;
+      // Mobile pre-renders BGM (with compressor + echo baked in) into a single looping AudioBuffer,
+      // keeping the live CoreAudio graph free of permanent feedback-delay cycles and compressors.
+      if (!MOBILE_AUDIO) this._ensureLiveBgmBus();
 
       this.sfxGain = this.ctx.createGain();
-      this.sfxGain.gain.value = 0.72;
+      this.sfxGain.gain.value = MOBILE_AUDIO ? 0.56 : 0.72;
       this.sfxGain.connect(this.masterGain);
 
       this.voiceGain = this.ctx.createGain();
@@ -618,10 +663,11 @@ export class ArcadeAudio {
     return curve;
   }
 
-  _createNoiseBuffer(durationSec) {
-    const sampleRate = this.ctx.sampleRate;
+  _createNoiseBuffer(durationSec, targetCtx = null) {
+    const ctx = targetCtx || this.ctx;
+    const sampleRate = ctx.sampleRate;
     const len = Math.floor(sampleRate * durationSec);
-    const buffer = this.ctx.createBuffer(1, len, sampleRate);
+    const buffer = ctx.createBuffer(1, len, sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     return buffer;
@@ -633,6 +679,7 @@ export class ArcadeAudio {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.68, this.ctx.currentTime, 0.02);
     }
     if (muted) this._stopVoice();
+    else this._flushPendingBgm();
   }
 
   // ==================== W6-M10: ANNOUNCER ====================
@@ -657,11 +704,33 @@ export class ArcadeAudio {
 
   // Fetch + decode every recording once manifest and AudioContext both exist
   // (called again from ensureContext if the context came later).
+  // On mobile, stagger decodes (max 3 concurrent) instead of spawning 17 parallel CoreAudio decoders at once.
   _preloadVoices() {
     const ctx = this.ctx;
     const man = this._voiceManifest;
     if (!ctx || !man) return;
-    for (const key of Object.keys(man)) this._loadVoice(key);
+    if (!MOBILE_AUDIO) {
+      for (const key of Object.keys(man)) this._loadVoice(key);
+      return;
+    }
+    for (const key of Object.keys(man)) {
+      if (this._voiceBuffers[key] || this._voiceBuffers['_loading_' + key] || this._voiceBad[key]) continue;
+      if (!this._voiceQueue.includes(key)) this._voiceQueue.push(key);
+    }
+    this._pumpVoiceQueue();
+  }
+
+  _pumpVoiceQueue() {
+    const maxConc = 3;
+    while (this._voiceInFlight < maxConc && this._voiceQueue.length > 0 && this.ctx) {
+      const key = this._voiceQueue.shift();
+      if (this._voiceBuffers[key] || this._voiceBuffers['_loading_' + key] || this._voiceBad[key]) continue;
+      this._voiceInFlight += 1;
+      this._loadVoice(key, () => {
+        this._voiceInFlight = Math.max(0, this._voiceInFlight - 1);
+        this._pumpVoiceQueue();
+      });
+    }
   }
 
   // Candidate URLs for a line: manifest lists .ogg (Opus); every .ogg has an .mp3 twin
@@ -685,16 +754,20 @@ export class ArcadeAudio {
       }));
   }
 
-  _loadVoice(key) {
-    if (!this.ctx || this._voiceBuffers[key] || this._voiceBuffers['_loading_' + key] || this._voiceBad[key]) return;
+  _loadVoice(key, onDone = null) {
+    if (!this.ctx || this._voiceBuffers[key] || this._voiceBuffers['_loading_' + key] || this._voiceBad[key]) {
+      if (onDone) onDone();
+      return;
+    }
     const urls = this._voiceUrls(key);
-    if (!urls.length) return;
+    if (!urls.length) { if (onDone) onDone(); return; }
     this._voiceBuffers['_loading_' + key] = true;
+    const finish = () => { if (onDone) onDone(); };
     const tryAt = (i) => {
-      if (i >= urls.length) { this._voiceBad[key] = true; return; }
+      if (i >= urls.length) { this._voiceBad[key] = true; finish(); return; }
       let pr;
       try { pr = this._decodeUrl(urls[i]); } catch (e) { tryAt(i + 1); return; }
-      pr.then((buf) => { this._voiceBuffers[key] = buf; this._voiceLoadedFrom[key] = urls[i]; }, () => tryAt(i + 1));
+      pr.then((buf) => { this._voiceBuffers[key] = buf; this._voiceLoadedFrom[key] = urls[i]; finish(); }, () => tryAt(i + 1));
     };
     tryAt(0);
   }
@@ -709,7 +782,11 @@ export class ArcadeAudio {
         const src = ctx.createBufferSource();
         src.buffer = buf;
         src.connect(this.voiceGain);
-        src.onended = () => { if (this._voiceSrc === src) this._voiceSrc = null; };
+        src.onended = () => {
+          if (this._voiceSrc === src) this._voiceSrc = null;
+          try { src.disconnect(); } catch (e) { /* ignore */ }
+          this.nodesDisconnected += 1;
+        };
         this._voiceSrc = src;
         src.start();
       } catch (e) { this._voiceBad[key] = true; }
@@ -751,6 +828,7 @@ export class ArcadeAudio {
         g.gain.linearRampToValueAtTime(0.18, t + d + 0.01);
         g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.12);
         o.connect(g); g.connect(this.voiceGain);
+        this._autoDisconnect(o, [o, g]);
         o.start(t + d); o.stop(t + d + 0.13);
       });
       return true;
@@ -770,7 +848,9 @@ export class ArcadeAudio {
       if (priority >= 2 && this._voiceLastPrio < priority) this._stopVoice();
       let via = null;
       if (this._voiceManifest && this._playVoiceFile(key)) via = 'file';
-      else if (this._speakTTS(text)) via = 'tts';
+      // On iOS/mobile, speechSynthesis hijacks AVAudioSession and causes Web Audio to duck/stutter;
+      // fall back cleanly to pure Web Audio synth chime while the mp3 finishes decoding.
+      else if (!MOBILE_AUDIO && this._speakTTS(text)) via = 'tts';
       else if (this._announceSynth()) via = 'synth';
       if (!via) return null;
       this._voiceLastAt = now;
@@ -789,19 +869,26 @@ export class ArcadeAudio {
 
   // ==================== NEO GEO BAND INSTRUMENTS ====================
 
-  _playLead(freq, t, dur, patch = 'guitar', out = null) {
-    const dest = out || this.bgmComp;
-    if (!freq || !this.ctx) return;
-    const ctx = this.ctx;
+  _playLead(freq, t, dur, patch = 'guitar', out = null, env = null) {
+    const e = env || this;
+    const ctx = e.ctx;
+    const dest = out || e.bgmComp;
+    if (!freq || !ctx || !dest) return;
     const g = ctx.createGain();
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
+    const echoIn = e.echoIn;
+    const live = !e.offline;
 
     if (patch === 'guitar') {
       // Overdriven Neo Geo Rock Lead Guitar (dual detuned saw/square + drive + vibrato!)
-      const shaper = ctx.createWaveShaper();
-      shaper.curve = this.driveCurve;
-      shaper.oversample = '2x';
+      // Reuse shared shaper in offline render / mobile to avoid allocating 30+ WaveShapers per loop
+      const shaper = e.sharedShaper || (() => {
+        const s = ctx.createWaveShaper();
+        s.curve = e.driveCurve;
+        s.oversample = MOBILE_AUDIO ? 'none' : '2x';
+        return s;
+      })();
 
       const osc1 = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
@@ -810,10 +897,11 @@ export class ArcadeAudio {
       osc1.frequency.setValueAtTime(freq, t);
       osc2.frequency.setValueAtTime(freq * 1.0035, t);
 
+      let lfo = null, lfoG = null;
       // Expressive guitar vibrato on held notes
       if (dur >= 0.22) {
-        const lfo = ctx.createOscillator();
-        const lfoG = ctx.createGain();
+        lfo = ctx.createOscillator();
+        lfoG = ctx.createGain();
         lfo.frequency.value = 5.8;
         lfoG.gain.value = freq * 0.0085;
         lfo.connect(lfoG);
@@ -832,13 +920,22 @@ export class ArcadeAudio {
       g.gain.setValueAtTime(0.14, t + Math.max(0.02, dur - 0.04));
       g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.04);
 
-      osc1.connect(shaper);
-      osc2.connect(shaper);
-      shaper.connect(filter);
-      filter.connect(g);
-      g.connect(dest);
-      g.connect(this.echoIn);
+      if (e.sharedShaper) {
+        // Shared shaper sits downstream of per-note filter+gain on offline render (monophonic lead)
+        osc1.connect(filter);
+        osc2.connect(filter);
+        filter.connect(g);
+        g.connect(shaper);
+      } else {
+        osc1.connect(shaper);
+        osc2.connect(shaper);
+        shaper.connect(filter);
+        filter.connect(g);
+        g.connect(dest);
+        if (echoIn) g.connect(echoIn);
+      }
 
+      if (live) this._autoDisconnect(osc1, [osc1, osc2, lfo, lfoG, e.sharedShaper ? null : shaper, filter, g]);
       osc1.start(t); osc2.start(t);
       osc1.stop(t + dur + 0.05); osc2.stop(t + dur + 0.05);
     } else if (patch === 'brass') {
@@ -863,7 +960,8 @@ export class ArcadeAudio {
       osc1.connect(filter); osc2.connect(filter);
       filter.connect(g);
       g.connect(dest);
-      g.connect(this.echoIn);
+      if (echoIn) g.connect(echoIn);
+      if (live) this._autoDisconnect(osc1, [osc1, osc2, filter, g]);
       osc1.start(t); osc2.start(t);
       osc1.stop(t + dur + 0.05); osc2.stop(t + dur + 0.05);
     } else if (patch === 'oud') {
@@ -884,7 +982,8 @@ export class ArcadeAudio {
       osc1.connect(filter); osc2.connect(filter);
       filter.connect(g);
       g.connect(dest);
-      g.connect(this.echoIn);
+      if (echoIn) g.connect(echoIn);
+      if (live) this._autoDisconnect(osc1, [osc1, osc2, filter, g]);
       osc1.start(t); osc2.start(t);
       osc1.stop(t + dur + 0.05); osc2.stop(t + dur + 0.05);
     } else if (patch === 'marimba' || patch === 'aqua') {
@@ -907,19 +1006,23 @@ export class ArcadeAudio {
       osc1.connect(g);
       osc2.connect(g2); g2.connect(g);
       g.connect(dest);
-      g.connect(this.echoIn);
+      if (echoIn) g.connect(echoIn);
+      if (live) this._autoDisconnect(osc1, [osc1, osc2, g2, g]);
       osc1.start(t); osc2.start(t);
       osc1.stop(t + dur + 0.1); osc2.stop(t + dur + 0.1);
     }
   }
 
-  _playBrassHit(freq, t, dur, patch = 'brass', out = null) {
-    const dest = out || this.bgmComp;
-    if (!freq || !this.ctx) return;
-    const ctx = this.ctx;
+  _playBrassHit(freq, t, dur, patch = 'brass', out = null, env = null) {
+    const e = env || this;
+    const ctx = e.ctx;
+    const dest = out || e.bgmComp;
+    if (!freq || !ctx || !dest) return;
     const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
     const g = ctx.createGain();
+    const echoIn = e.echoIn;
+    const live = !e.offline;
+    let filter = null;
 
     if (patch === 'crystal') {
       osc.type = 'sine';
@@ -929,8 +1032,9 @@ export class ArcadeAudio {
       g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.12);
       osc.connect(g);
       g.connect(dest);
-      g.connect(this.echoIn);
+      if (echoIn) g.connect(echoIn);
     } else {
+      filter = ctx.createBiquadFilter();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(freq, t);
       filter.type = 'lowpass';
@@ -942,16 +1046,19 @@ export class ArcadeAudio {
       osc.connect(filter);
       filter.connect(g);
       g.connect(dest);
-      g.connect(this.echoIn);
+      if (echoIn) g.connect(echoIn);
     }
+    if (live) this._autoDisconnect(osc, [osc, filter, g]);
     osc.start(t);
     osc.stop(t + dur + 0.15);
   }
 
-  _playBass(freq, t, dur, patch = 'rock', out = null) {
-    const dest = out || this.bgmComp;
-    if (!freq || !this.ctx) return;
-    const ctx = this.ctx;
+  _playBass(freq, t, dur, patch = 'rock', out = null, env = null) {
+    const e = env || this;
+    const ctx = e.ctx;
+    const dest = out || e.bgmComp;
+    if (!freq || !ctx || !dest) return;
+    const live = !e.offline;
     // Fat sub-layer + punchy pick/slap harmonic layer
     const sub = ctx.createOscillator();
     const grit = ctx.createOscillator();
@@ -979,14 +1086,17 @@ export class ArcadeAudio {
 
     sub.connect(gSub); gSub.connect(dest);
     grit.connect(filter); filter.connect(gGrit); gGrit.connect(dest);
+    if (live) this._autoDisconnect(sub, [sub, grit, filter, gSub, gGrit]);
     sub.start(t); grit.start(t);
     sub.stop(t + dur + 0.04); grit.stop(t + dur + 0.04);
   }
 
-  _playChord(notes, t, dur, out = null) {
-    const dest = out || this.bgmComp;
-    if (!notes || !this.ctx) return;
-    const ctx = this.ctx;
+  _playChord(notes, t, dur, out = null, env = null) {
+    const e = env || this;
+    const ctx = e.ctx;
+    const dest = out || e.bgmComp;
+    if (!notes || !ctx || !dest) return;
+    const live = !e.offline;
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(1900, t);
@@ -1000,6 +1110,7 @@ export class ArcadeAudio {
     filter.connect(g);
     g.connect(dest);
 
+    const oscs = [];
     for (const n of notes) {
       const f = nf(n);
       if (!f) continue;
@@ -1009,13 +1120,17 @@ export class ArcadeAudio {
       osc.connect(filter);
       osc.start(t);
       osc.stop(t + dur + 0.04);
+      oscs.push(osc);
     }
+    if (live && oscs.length) this._autoDisconnect(oscs[0], [...oscs, filter, g]);
   }
 
-  _playDrum(ch, t, out = null) {
-    const dest = out || this.bgmComp;
-    if (!this.ctx || !this.noiseBuffer) return;
-    const ctx = this.ctx;
+  _playDrum(ch, t, out = null, env = null) {
+    const e = env || this;
+    const ctx = e.ctx;
+    const dest = out || e.bgmComp;
+    if (!ctx || !e.noiseBuffer || !dest) return;
+    const live = !e.offline;
 
     const playKick = () => {
       const osc = ctx.createOscillator();
@@ -1026,9 +1141,10 @@ export class ArcadeAudio {
       g.gain.setValueAtTime(0.55, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
       osc.connect(g); g.connect(dest);
+      if (live) this._autoDisconnect(osc, [osc, g]);
       osc.start(t); osc.stop(t + 0.16);
       // Punchy beater click
-      this._scheduleNoise(t, 0.018, 2200, 'bandpass', 0.18, 1.2, dest);
+      this._scheduleNoise(t, 0.018, 2200, 'bandpass', 0.18, 1.2, dest, e);
     };
 
     const playSnare = (gainScale = 1.0) => {
@@ -1040,16 +1156,17 @@ export class ArcadeAudio {
       g.gain.setValueAtTime(0.28 * gainScale, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
       osc.connect(g); g.connect(dest);
+      if (live) this._autoDisconnect(osc, [osc, g]);
       osc.start(t); osc.stop(t + 0.13);
-      this._scheduleNoise(t, 0.14, 1850, 'highpass', 0.28 * gainScale, 0.8, dest);
+      this._scheduleNoise(t, 0.14, 1850, 'highpass', 0.28 * gainScale, 0.8, dest, e);
     };
 
     const playHat = (open = false) => {
-      this._scheduleNoise(t, open ? 0.18 : 0.038, 7200, 'highpass', open ? 0.13 : 0.095, 1.0, dest);
+      this._scheduleNoise(t, open ? 0.18 : 0.038, 7200, 'highpass', open ? 0.13 : 0.095, 1.0, dest, e);
     };
 
     const playCrash = () => {
-      this._scheduleNoise(t, 0.52, 4600, 'highpass', 0.18, 0.7, dest);
+      this._scheduleNoise(t, 0.52, 4600, 'highpass', 0.18, 0.7, dest, e);
     };
 
     const playTom = (hi = true) => {
@@ -1061,6 +1178,7 @@ export class ArcadeAudio {
       g.gain.setValueAtTime(0.36, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
       osc.connect(g); g.connect(dest);
+      if (live) this._autoDisconnect(osc, [osc, g]);
       osc.start(t); osc.stop(t + 0.17);
     };
 
@@ -1077,28 +1195,31 @@ export class ArcadeAudio {
     else if (ch === 'r') {
       // Crisp 2-stroke military snare roll!
       playSnare(0.62);
-      this._scheduleNoise(t + 0.055, 0.07, 2100, 'highpass', 0.18, 1.0, dest);
+      this._scheduleNoise(t + 0.055, 0.07, 2100, 'highpass', 0.18, 1.0, dest, e);
     }
   }
 
-  _scheduleNoise(t, dur, filterFreq, filterType, gainVal, q, dest) {
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const filter = this.ctx.createBiquadFilter();
+  _scheduleNoise(t, dur, filterFreq, filterType, gainVal, q, dest, env = null) {
+    const e = env || this;
+    const ctx = e.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = e.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
     filter.type = filterType;
     filter.frequency.setValueAtTime(filterFreq, t);
     filter.Q.value = q;
-    const g = this.ctx.createGain();
+    const g = ctx.createGain();
     g.gain.setValueAtTime(gainVal, t);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     src.connect(filter); filter.connect(g); g.connect(dest);
+    if (!e.offline) this._autoDisconnect(src, [src, filter, g]);
     src.start(t); src.stop(t + dur + 0.02);
     return { g, src, end: t + dur + 0.02 };
   }
 
   // SFX polyphony: every SFX voice registers here. Over the cap (mobile: 12) the oldest voice is
-  // stolen with a 10 ms fade, so bursts never pile up dozens of live sources on the audio thread.
-  _sfxTrack(end, g, srcs) {
+  // stolen with a smooth click-free decay (setTargetAtTime never reads WebKit's intrinsic gain=1.0).
+  _sfxTrack(end, g, srcs, start = 0) {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -1110,13 +1231,19 @@ export class ArcadeAudio {
       const old = v.shift();
       this.sfxStolen += 1;
       try {
-        old.g.gain.cancelScheduledValues(now);
-        old.g.gain.setValueAtTime(old.g.gain.value, now);
-        old.g.gain.linearRampToValueAtTime(0, now + 0.01);
+        if (typeof old.g.gain.cancelAndHoldAtTime === 'function') {
+          old.g.gain.cancelAndHoldAtTime(now);
+        } else {
+          old.g.gain.cancelScheduledValues(now);
+        }
+        old.g.gain.setTargetAtTime(0, now, 0.004);
       } catch (e) { /* ignore */ }
-      for (const s of old.srcs) { try { s.stop(now + 0.012); } catch (e) { /* ignore */ } }
+      const stopAt = Math.max(now + 0.02, (old.start || 0) + 0.002);
+      for (const s of old.srcs) {
+        try { s.stop(stopAt); } catch (e) { try { old.g.disconnect(); } catch (_) { /* ignore */ } }
+      }
     }
-    v.push({ end, g, srcs });
+    v.push({ end, g, srcs, start: start || now });
     if (v.length > this.sfxPeak) this.sfxPeak = v.length;
   }
 
@@ -1137,9 +1264,258 @@ export class ArcadeAudio {
     return map;
   }
 
+  _scheduleBgmStep(song, songIndex, st, t, stepSec, intensity, tracks, env) {
+    const tr = tracks || {};
+    const dCh = song.drums[st];
+    if (dCh && dCh !== '.') this._playDrum(dCh, t, tr.drums, env);
+
+    const bList = songIndex.bass[st];
+    if (bList) {
+      for (const [n, d] of bList) this._playBass(nf(n), t, d * stepSec * 0.92, song.bassPatch, tr.bass, env);
+    }
+
+    const cList = songIndex.chords[st];
+    if (cList) {
+      for (const [ns, d] of cList) this._playChord(ns, t, d * stepSec * 0.88, tr.chords, env);
+    }
+
+    const lList = songIndex.lead[st];
+    if (lList) {
+      for (const [n, d] of lList) this._playLead(nf(n), t, d * stepSec * 0.94, song.leadPatch, tr.lead, env);
+    }
+
+    const brList = songIndex.brass[st];
+    if (brList) {
+      for (const [n, d] of brList) this._playBrassHit(nf(n), t, d * stepSec * 0.85, song.arpPatch, tr.brass, env);
+    }
+
+    // Intensity layer (Boss P3): 8th-note closed hat + octave-down bass 16th pulse
+    if (intensity >= 1 && tr.layer) {
+      if (st % 2 === 0) this._playDrum('h', t, tr.layer, env);
+      let pn = null;
+      if (bList && bList.length) pn = bList[0][0];
+      else {
+        for (let k = 1; k <= song.steps; k++) {
+          const pl = songIndex.bass[((st - k) % song.steps + song.steps) % song.steps];
+          if (pl && pl.length) { pn = pl[0][0]; break; }
+        }
+      }
+      const pf = pn ? nf(pn) : 0;
+      if (pf) this._playBass(pf / 2, t, stepSec * 0.8, song.bassPatch, tr.layer, env);
+      this._mark('bgmLayer');
+    }
+  }
+
+  // Mobile BGM: pre-render the 64-step composition once via OfflineAudioContext (including compressor + echo)
+  // and play it with ONE looping AudioBufferSourceNode -> zero live nodes/sec, zero timer jitter on iPad WebKit.
+  _renderBgmBuffer(key, intensity = 0) {
+    const cacheKey = `${key}:${intensity}`;
+    const hit = this._bgmBufCache.get(cacheKey);
+    if (hit) {
+      // LRU refresh
+      this._bgmBufCache.delete(cacheKey);
+      this._bgmBufCache.set(cacheKey, hit);
+      return Promise.resolve(hit);
+    }
+    const OfflineCtx = typeof window !== 'undefined' && (window.OfflineAudioContext || window.webkitOfflineAudioContext);
+    const liveCtx = this.ctx;
+    if (!OfflineCtx || !liveCtx) return Promise.reject(new Error('no offline ctx'));
+
+    const song = SONGS[key] || SONGS.valley;
+    const songIndex = this._buildSongIndex(song);
+    // 24 kHz (exact half of 48 kHz) covers the entire retro synth bandwidth (all lowpass filters <= 4.2 kHz)
+    // while cutting offline render CPU and RAM in half.
+    const sr = 24000;
+    const baseStep = 60 / song.bpm / 4;
+    const stepSec = intensity >= 1 ? baseStep / 1.12 : baseStep;
+    const loopDur = song.steps * stepSec;
+    const loopSamples = Math.max(1, Math.round(loopDur * sr));
+    const tailSec = 0.55;
+    const tailSamples = Math.min(loopSamples, Math.ceil(sr * tailSec));
+    const totalSamples = loopSamples + tailSamples;
+
+    const offline = new OfflineCtx(1, totalSamples, sr);
+    const comp = offline.createDynamicsCompressor();
+    comp.threshold.value = -16;
+    comp.knee.value = 18;
+    comp.ratio.value = 5;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.14;
+    comp.connect(offline.destination);
+
+    const echoIn = offline.createGain();
+    echoIn.gain.value = 0.24;
+    const delay = offline.createDelay(0.5);
+    delay.delayTime.value = 0.175;
+    const echoFilter = offline.createBiquadFilter();
+    echoFilter.type = 'lowpass';
+    echoFilter.frequency.value = 2400;
+    const fb = offline.createGain();
+    fb.gain.value = 0.24;
+    echoIn.connect(delay);
+    delay.connect(echoFilter);
+    echoFilter.connect(fb);
+    fb.connect(delay);
+    echoFilter.connect(comp);
+
+    const sharedShaper = offline.createWaveShaper();
+    sharedShaper.curve = this.driveCurve || this._createDriveCurve(28);
+    sharedShaper.oversample = 'none';
+    sharedShaper.connect(comp);
+    sharedShaper.connect(echoIn);
+
+    const env = {
+      ctx: offline,
+      bgmComp: comp,
+      echoIn,
+      sharedShaper,
+      noiseBuffer: this._createNoiseBuffer(1.2, offline),
+      driveCurve: sharedShaper.curve,
+      offline: true,
+    };
+    const tracks = { drums: comp, bass: comp, chords: comp, lead: comp, brass: comp, layer: comp };
+
+    // Render 1 full loop + 0.55s tail; fold the tail additively onto the loop start for a seamless wrap.
+    for (let st = 0; st < song.steps; st++) {
+      this._scheduleBgmStep(song, songIndex, st, st * stepSec, stepSec, intensity, tracks, env);
+    }
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (rendered) => {
+        if (settled) return;
+        settled = true;
+        try {
+          const out = liveCtx.createBuffer(1, loopSamples, sr);
+          const raw = rendered.getChannelData(0);
+          const dst = out.getChannelData(0);
+          dst.set(raw.subarray(0, loopSamples));
+          // Overlap-add echo/cymbal/release tail onto the beginning of the loop for seamless wrap
+          const nTail = Math.min(tailSamples, raw.length - loopSamples);
+          for (let i = 0; i < nTail; i++) {
+            const s = dst[i] + raw[loopSamples + i];
+            dst[i] = s > 0.98 ? 0.98 : s < -0.98 ? -0.98 : s;
+          }
+          // LRU cap of 3 rendered loops (~1 MB max RAM)
+          if (this._bgmBufCache.size >= 3) {
+            const oldest = this._bgmBufCache.keys().next().value;
+            this._bgmBufCache.delete(oldest);
+          }
+          this._bgmBufCache.set(cacheKey, out);
+          resolve(out);
+        } catch (err) {
+          reject(err);
+        }
+      };
+      const fail = (err) => { if (!settled) { settled = true; reject(err); } };
+      offline.oncomplete = (ev) => done(ev && ev.renderedBuffer);
+      try {
+        const pr = offline.startRendering();
+        if (pr && typeof pr.then === 'function') pr.then(done, fail);
+      } catch (err) {
+        fail(err);
+      }
+    });
+  }
+
+  _stopBufferedBgmSource() {
+    const oldSrc = this._bgmBufSrc;
+    const oldGain = this._bgmBufGain;
+    this._bgmBufSrc = null;
+    this._bgmBufGain = null;
+    if (oldSrc) {
+      try {
+        if (oldGain && this.ctx) {
+          const now = this.ctx.currentTime;
+          oldGain.gain.cancelScheduledValues(now);
+          oldGain.gain.setTargetAtTime(0, now, 0.008);
+          oldSrc.stop(now + 0.03);
+        } else {
+          oldSrc.stop();
+        }
+      } catch (e) {
+        try { oldSrc.disconnect(); } catch (_) { /* ignore */ }
+        if (oldGain) try { oldGain.disconnect(); } catch (_) { /* ignore */ }
+      }
+    }
+  }
+
+  _playBgmBuffer(buf) {
+    const ctx = this.ctx;
+    if (!ctx || !this.bgmGain || !buf) return;
+    if (ctx.state !== 'running') {
+      this._bgmPendingBuf = buf;
+      return;
+    }
+    this._bgmPendingBuf = null;
+    this._stopBufferedBgmSource();
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+    src.loopStart = 0;
+    src.loopEnd = buf.duration;
+    const g = ctx.createGain();
+    const now = ctx.currentTime;
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(1.0, now + 0.025);
+    src.connect(g);
+    g.connect(this.bgmGain);
+    this._autoDisconnect(src, [src, g]);
+    src.start(now);
+    this._bgmBufSrc = src;
+    this._bgmBufGain = g;
+    this.bgmBackend = 'buffer';
+  }
+
+  _flushPendingBgm() {
+    if (!MOBILE_AUDIO || this.bgmMode === 'none' || !this.ctx || this.ctx.state !== 'running') return;
+    if (this._bgmPendingBuf && !this._bgmBufSrc) {
+      this._playBgmBuffer(this._bgmPendingBuf);
+    }
+  }
+
+  _startBufferedBgm(key, intensity = 0) {
+    const token = ++this._bgmToken;
+    this._renderBgmBuffer(key, intensity).then(
+      (buf) => {
+        if (token !== this._bgmToken || this.bgmMode !== key) return;
+        this._playBgmBuffer(buf);
+      },
+      () => {
+        // Fallback to live sequencer if OfflineAudioContext is unavailable or fails
+        if (token !== this._bgmToken || this.bgmMode !== key) return;
+        this._startLiveSequencer(SONGS[key] || SONGS.valley);
+      }
+    );
+  }
+
+  _startLiveSequencer(song) {
+    this._ensureLiveBgmBus();
+    this.bgmBackend = 'sequencer';
+    const ctx = this.ctx;
+    this.nextStepTime = ctx ? ctx.currentTime + 0.05 : 0;
+    this.seqTimer = setInterval(() => {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') {
+        if (this.ctx) this.nextStepTime = this.ctx.currentTime + 0.05;
+        return;
+      }
+      if (this.nextStepTime < this.ctx.currentTime - 0.02) {
+        this.nextStepTime = this.ctx.currentTime + 0.04;
+      }
+
+      const lookahead = this.ctx.currentTime + this.bgmLookahead;
+      while (this.nextStepTime < lookahead) {
+        const st = this.currentStep % song.steps;
+        this._scheduleBgmStep(song, this._songIndex, st, this.nextStepTime, this._stepSec, this.bgmIntensity, this.bgmTracks, this);
+        this.nextStepTime += this._stepSec;
+        this.currentStep += 1;
+      }
+    }, MOBILE_AUDIO ? 50 : 25);
+  }
+
   startBgm(mode = 'valley') {
     const key = mode === 'stage' ? 'valley' : mode;
-    if (this.bgmMode === key && this.seqTimer) return;
+    if (this.bgmMode === key && (this.seqTimer || this._bgmBufSrc || this._bgmPendingBuf)) return;
     this.stopBgm();
     this.bgmMode = key;
     if (key === 'none') return;
@@ -1150,79 +1526,21 @@ export class ArcadeAudio {
     this.currentStep = 0;
 
     const ctx = this.ensureContext();
-    this.nextStepTime = ctx ? ctx.currentTime + 0.05 : 0;
-
     this._bgmBaseStep = 60 / song.bpm / 4; // 16th-note duration
     this._stepSec = this._bgmBaseStep;
     this.bgmIntensity = 0;
 
-    this.seqTimer = setInterval(() => {
-      if (this.muted || !this.ctx || this.ctx.state !== 'running') {
-        if (this.ctx) this.nextStepTime = this.ctx.currentTime + 0.05;
-        return;
-      }
-      if (this.nextStepTime < this.ctx.currentTime - 0.2) {
-        this.nextStepTime = this.ctx.currentTime + 0.04;
-      }
-
-      const lookahead = this.ctx.currentTime + this.bgmLookahead;
-      while (this.nextStepTime < lookahead) {
-        const st = this.currentStep % song.steps;
-        const t = this.nextStepTime;
-        const stepSec = this._stepSec;
-        const tr = this.bgmTracks || {};
-
-        // Drums
-        const dCh = song.drums[st];
-        if (dCh && dCh !== '.') this._playDrum(dCh, t, tr.drums);
-
-        // Bass
-        const bList = this._songIndex.bass[st];
-        if (bList) {
-          for (const [n, d] of bList) this._playBass(nf(n), t, d * stepSec * 0.92, song.bassPatch, tr.bass);
-        }
-
-        // Harmony Chords
-        const cList = this._songIndex.chords[st];
-        if (cList) {
-          for (const [ns, d] of cList) this._playChord(ns, t, d * stepSec * 0.88, tr.chords);
-        }
-
-        // Main Lead Melody
-        const lList = this._songIndex.lead[st];
-        if (lList) {
-          for (const [n, d] of lList) this._playLead(nf(n), t, d * stepSec * 0.94, song.leadPatch, tr.lead);
-        }
-
-        // Brass / Counter-Melody
-        const brList = this._songIndex.brass[st];
-        if (brList) {
-          for (const [n, d] of brList) this._playBrassHit(nf(n), t, d * stepSec * 0.85, song.arpPatch, tr.brass);
-        }
-
-        // Intensity layer (Boss P3): 8th-note closed hat + octave-down bass 16th pulse
-        if (this.bgmIntensity >= 1 && tr.layer) {
-          if (st % 2 === 0) this._playDrum('h', t, tr.layer);
-          let pn = null;
-          if (bList && bList.length) pn = bList[0][0];
-          else {
-            for (let k = 1; k <= song.steps; k++) {
-              const pl = this._songIndex.bass[((st - k) % song.steps + song.steps) % song.steps];
-              if (pl && pl.length) { pn = pl[0][0]; break; }
-            }
-          }
-          const pf = pn ? nf(pn) : 0;
-          if (pf) this._playBass(pf / 2, t, stepSec * 0.8, song.bassPatch, tr.layer);
-          this._mark('bgmLayer');
-        }
-
-        this.nextStepTime += stepSec;
-        this.currentStep += 1;
-      }
-    }, 25);
+    if (MOBILE_AUDIO && ctx && (typeof window !== 'undefined' && (window.OfflineAudioContext || window.webkitOfflineAudioContext))) {
+      this._startBufferedBgm(key, 0);
+      return;
+    }
+    this._startLiveSequencer(song);
   }
 
   stopBgm() {
+    this._bgmToken += 1;
+    this._bgmPendingBuf = null;
+    this._stopBufferedBgmSource();
     if (this.seqTimer) {
       clearInterval(this.seqTimer);
       this.seqTimer = null;
@@ -1235,8 +1553,16 @@ export class ArcadeAudio {
   // 0 = normal; 1 = Boss P3 (tempo x1.12 + extra layer track). Does not reset currentStep.
   setBgmIntensity(level = 0) {
     const lv = level >= 1 ? 1 : 0;
+    const changed = lv !== this.bgmIntensity;
     this.bgmIntensity = lv;
     if (this._bgmBaseStep) this._stepSec = lv ? this._bgmBaseStep / 1.12 : this._bgmBaseStep;
+    if (changed && MOBILE_AUDIO && this.bgmMode !== 'none' && !this.seqTimer) {
+      // Immediate tempo response while the intensity-matched loop renders (~30-60ms)
+      if (this._bgmBufSrc && this.ctx) {
+        try { this._bgmBufSrc.playbackRate.setTargetAtTime(lv ? 1.12 : 1.0, this.ctx.currentTime, 0.04); } catch (e) { /* ignore */ }
+      }
+      this._startBufferedBgm(this.bgmMode, lv);
+    }
   }
 
   // ==================== JUICY METAL SLUG ARCADE SFX ====================
@@ -1256,8 +1582,9 @@ export class ArcadeAudio {
     g.gain.linearRampToValueAtTime(gainVal, t + 0.006);
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
 
+    let f = null;
     if (filterFreq > 0) {
-      const f = ctx.createBiquadFilter();
+      f = ctx.createBiquadFilter();
       f.type = 'lowpass';
       f.frequency.setValueAtTime(filterFreq, t);
       osc.connect(f); f.connect(g);
@@ -1265,15 +1592,17 @@ export class ArcadeAudio {
       osc.connect(g);
     }
     g.connect(dest || this.sfxGain);
+    this._autoDisconnect(osc, [osc, f, g]);
     osc.start(t); osc.stop(t + dur + 0.025);
-    if (!dest || dest === this.sfxGain) this._sfxTrack(t + dur + 0.025, g, [osc]);
+    if (!dest || dest === this.sfxGain) this._sfxTrack(t + dur + 0.025, g, [osc], t);
   }
 
   _playNoise(dur, filterFreq = 1200, filterType = 'bandpass', gainVal = 0.35, delay = 0, q = 1.0, dest = null) {
     const ctx = this.ensureContext();
     if (!ctx || this.muted || !this.noiseBuffer) return;
-    const n = this._scheduleNoise(ctx.currentTime + delay, dur, filterFreq, filterType, gainVal, q, dest || this.sfxGain);
-    if (!dest || dest === this.sfxGain) this._sfxTrack(n.end, n.g, [n.src]);
+    const t = ctx.currentTime + delay;
+    const n = this._scheduleNoise(t, dur, filterFreq, filterType, gainVal, q, dest || this.sfxGain);
+    if (!dest || dest === this.sfxGain) this._sfxTrack(n.end, n.g, [n.src], t);
   }
 
   // ==================== W4-M2: ARCADE WEIGHT LAYER ====================
@@ -1432,6 +1761,7 @@ export class ArcadeAudio {
   }
 
   playShot(weapon = 'P') {
+    if (MOBILE_AUDIO && !this._throttle(`shot_${weapon}`, 55)) return;
     if (weapon === 'S' || weapon === 'R' || weapon === 'CANNON') {
       // W4-M2: punchy transient + sub-bass layer to kill the cheap pure-saw feel
       this._click(0.38);
@@ -1473,12 +1803,14 @@ export class ArcadeAudio {
   }
 
   playTongueSlash() {
+    if (MOBILE_AUDIO && !this._throttle('tongue', 55)) return;
     this._playTone(340, 860, 0.06, 'triangle', 0.26);
     this._playTone(860, 240, 0.08, 'sine', 0.22, null, 0.05);
     this._playNoise(0.07, 2400, 'bandpass', 0.2, 0.02);
   }
 
   playJump(underwater = false) {
+    if (MOBILE_AUDIO && !this._throttle('jump', 55)) return;
     if (underwater) {
       this._playTone(260, 620, 0.14, 'sine', 0.22);
       this._playTone(420, 780, 0.09, 'sine', 0.12, null, 0.05);
@@ -1498,6 +1830,7 @@ export class ArcadeAudio {
   }
 
   playExplosion(big = false) {
+    if (MOBILE_AUDIO && !this._throttle(`expl_${big ? 1 : 0}`, 60)) return;
     const dur = big ? 0.64 : 0.36;
     this._click(big ? 0.45 : 0.32);
     this._sub(big ? 50 : 58, big ? 0.34 : 0.2, big ? 0.6 : 0.42);
@@ -1510,6 +1843,7 @@ export class ArcadeAudio {
   }
 
   playShieldHit() {
+    if (MOBILE_AUDIO && !this._throttle('shhit', 55)) return;
     this._playTone(720, 1280, 0.1, 'sine', 0.28);
     this._playTone(1040, 520, 0.12, 'triangle', 0.2, null, 0.03);
   }
@@ -1578,6 +1912,7 @@ export class ArcadeAudio {
       out.gain.setValueAtTime(0.0001, t);
       out.gain.linearRampToValueAtTime(0.18, t + 0.015);
       out.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      const nodes = [osc, lfo, lfoGain, out];
       [[f1, 5, 1.0], [f2, 6, 0.6]].forEach(([ff, q, gv]) => {
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
@@ -1586,11 +1921,13 @@ export class ArcadeAudio {
         const fg = ctx.createGain();
         fg.gain.setValueAtTime(gv, t);
         osc.connect(bp); bp.connect(fg); fg.connect(out);
+        nodes.push(bp, fg);
       });
       out.connect(this.sfxGain);
+      this._autoDisconnect(osc, nodes);
       osc.start(t); lfo.start(t);
       osc.stop(t + dur + 0.03); lfo.stop(t + dur + 0.03);
-      this._sfxTrack(t + dur + 0.03, out, [osc, lfo]);
+      this._sfxTrack(t + dur + 0.03, out, [osc, lfo], t);
     });
     this._mark('bleat_' + kind);
     if (!this.bleatLog) this.bleatLog = [];
@@ -1615,11 +1952,13 @@ export class ArcadeAudio {
   }
 
   playCrateSmash() {
+    if (MOBILE_AUDIO && !this._throttle('crate', 55)) return;
     this._playNoise(0.16, 850, 'bandpass', 0.38);
     this._playTone(210, 75, 0.12, 'square', 0.2);
   }
 
   playPickup(isWeapon = false) {
+    if (MOBILE_AUDIO && !this._throttle('pickup', 50)) return;
     const notes = isWeapon ? [523, 659, 784, 1046] : [659, 880, 1175];
     notes.forEach((n, i) => this._playTone(n, n, 0.08, 'square', 0.22, null, i * 0.055));
   }
