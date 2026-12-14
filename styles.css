@@ -315,6 +315,7 @@ body.is-touch #touch-controls .tbtn.croak { right: calc(var(--er) + var(--f) + v
 body.is-touch #touch-controls .tbtn.grass { right: calc(var(--er) + var(--f) + var(--j) + var(--m) + var(--g) * 3); bottom: calc(var(--eb) + var(--j) + var(--g) * 1.5); }
 body.is-touch #touch-controls .tbtn.croak, body.is-touch #touch-controls .tbtn.grass { display: none; }
 body.is-touch #touch-controls .tbtn.croak.show, body.is-touch #touch-controls .tbtn.grass.show { display: block; }
+body.is-touch #touch-menu #btn-update.has-update { border-color: #ffd77a; color: #ffe9a8; background: rgba(150, 100, 20, 0.85); }
 /* 非战斗界面隐藏战斗按钮 */
 body.is-touch.not-battle #touch-controls { display: none; }
 /* viewport-fit=cover 后页面铺进状态栏/挖孔区，这些区域一律黑底（否则系统会补白） */

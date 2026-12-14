@@ -3,6 +3,7 @@
 import { canOfferGrassToEmperor } from './systems/narrative.js';
 import { hasAbility } from './systems/frogAbilities.js';
 import { IS_TOUCH_DEV } from './touchDetect.js';
+import { installUpdateButton } from './appUpdate.js';
 
 const TOUCH_DEFAULTS_KEY = 'frogslug_touch_defaults_v1';
 const BATTLE_STATES = new Set(['playing', 'paused']);
@@ -53,6 +54,8 @@ export function initTouchLayout() {
       if (g) g.input.justPressed.add('KeyR');
     });
     panel.appendChild(rb);
+    // 更新游戏（清离线缓存后重新下载最新版）
+    installUpdateButton(panel, () => setOpen(false));
   }
 
   // 战斗按钮显隐 + 上下文键 + 触屏首次默认（自瞄/连射开）
