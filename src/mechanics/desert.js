@@ -302,30 +302,41 @@ const desertMechanic = {
           ctx.drawImage(signImg, sx, GROUND_Y - 56, 48, 56);
         }
       }
-      // Show secret tunnel dark rocky earth ceiling & lantern glow overlay
+      // Show secret tunnel subterranean cavern background & lantern glow overlay
       if (m.inSecretTunnel) {
+        const tunBg = game.assets?.images?.bgS2TunnelFar;
         ctx.save();
-        ctx.fillStyle = 'rgba(28, 14, 6, 0.72)';
-        ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
-        // Jagged rocky underground tunnel ceiling & timber beams (no flat rectangle!)
-        const ceilGrad = ctx.createLinearGradient(0, 0, 0, 148);
-        ceilGrad.addColorStop(0, '#170b04');
-        ceilGrad.addColorStop(0.75, '#331b0c');
-        ceilGrad.addColorStop(1, '#4c2912');
-        ctx.fillStyle = ceilGrad;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(VIEW_WIDTH, 0);
-        ctx.lineTo(VIEW_WIDTH, 118);
-        for (let rx = VIEW_WIDTH; rx >= 0; rx -= 48) {
-          const jag = 104 + Math.sin(rx * 0.045 + game.camX * 0.02) * 18 + Math.cos(rx * 0.11) * 9;
-          ctx.lineTo(rx, jag);
+        if (tunBg) {
+          renderPanoramicBackdrop(ctx, tunBg, Math.max(0, Math.min(1, (game.camX || 0) / 4000)), {
+            overscanX: 1.18,
+            overscanY: 1.04,
+            bobY: 0,
+          });
+          ctx.fillStyle = 'rgba(20, 10, 4, 0.22)';
+          ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+        } else {
+          ctx.fillStyle = 'rgba(28, 14, 6, 0.72)';
+          ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+          // Jagged rocky underground tunnel ceiling & timber beams (no flat rectangle!)
+          const ceilGrad = ctx.createLinearGradient(0, 0, 0, 148);
+          ceilGrad.addColorStop(0, '#170b04');
+          ceilGrad.addColorStop(0.75, '#331b0c');
+          ceilGrad.addColorStop(1, '#4c2912');
+          ctx.fillStyle = ceilGrad;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(VIEW_WIDTH, 0);
+          ctx.lineTo(VIEW_WIDTH, 118);
+          for (let rx = VIEW_WIDTH; rx >= 0; rx -= 48) {
+            const jag = 104 + Math.sin(rx * 0.045 + game.camX * 0.02) * 18 + Math.cos(rx * 0.11) * 9;
+            ctx.lineTo(rx, jag);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#120802';
+          ctx.lineWidth = 3;
+          ctx.stroke();
         }
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#120802';
-        ctx.lineWidth = 3;
-        ctx.stroke();
 
         // Warm lantern spotlight around player
         const px = game.player.x - game.camX;
@@ -389,53 +400,64 @@ const desertMechanic = {
         ctx.save();
         ctx.fillStyle = `rgba(92, 12, 18, ${prog * 0.58})`;
         ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
-        // Closing serrated fleshy jaw & ivory fangs top & bottom
+        // Closing serrated fleshy jaw & ivory fangs top & bottom (W6-ART3 jaw sprites with fallback)
         const jawH = Math.round(prog * 108);
         if (jawH > 6) {
-          const drawJaw = (isTop) => {
-            ctx.fillStyle = '#471219';
-            ctx.beginPath();
-            if (isTop) {
-              ctx.moveTo(0, 0);
-              ctx.lineTo(VIEW_WIDTH, 0);
-              ctx.lineTo(VIEW_WIDTH, jawH * 0.62);
-              for (let tx = VIEW_WIDTH; tx >= 0; tx -= 64) {
-                ctx.lineTo(tx - 32, jawH * 0.78);
-                ctx.lineTo(tx - 64, jawH * 0.58);
-              }
-            } else {
-              ctx.moveTo(0, VIEW_HEIGHT);
-              ctx.lineTo(VIEW_WIDTH, VIEW_HEIGHT);
-              ctx.lineTo(VIEW_WIDTH, VIEW_HEIGHT - jawH * 0.62);
-              for (let tx = VIEW_WIDTH; tx >= 0; tx -= 64) {
-                ctx.lineTo(tx - 32, VIEW_HEIGHT - jawH * 0.78);
-                ctx.lineTo(tx - 64, VIEW_HEIGHT - jawH * 0.58);
-              }
+          const topJawImg = game.assets?.images?.art3_worm_jaw_top;
+          const botJawImg = game.assets?.images?.art3_worm_jaw_bot;
+          if (topJawImg && botJawImg) {
+            const tileW = 240;
+            const tileH = Math.max(48, Math.round(jawH * 1.15));
+            for (let tx = 0; tx < VIEW_WIDTH; tx += tileW) {
+              ctx.drawImage(topJawImg, tx, Math.min(0, jawH - tileH + 14), tileW, tileH);
+              ctx.drawImage(botJawImg, tx, Math.max(VIEW_HEIGHT - tileH, VIEW_HEIGHT - jawH - 14), tileW, tileH);
             }
-            ctx.closePath();
-            ctx.fill();
-            // Pointed bone-ivory fangs along jaw edge
-            ctx.fillStyle = '#e8d8b0';
-            ctx.strokeStyle = '#2b120e';
-            ctx.lineWidth = 2;
-            for (let tx = 24; tx < VIEW_WIDTH; tx += 76) {
+          } else {
+            const drawJaw = (isTop) => {
+              ctx.fillStyle = '#471219';
               ctx.beginPath();
               if (isTop) {
-                ctx.moveTo(tx - 14, jawH * 0.62);
-                ctx.lineTo(tx, jawH + 14);
-                ctx.lineTo(tx + 14, jawH * 0.62);
+                ctx.moveTo(0, 0);
+                ctx.lineTo(VIEW_WIDTH, 0);
+                ctx.lineTo(VIEW_WIDTH, jawH * 0.62);
+                for (let tx = VIEW_WIDTH; tx >= 0; tx -= 64) {
+                  ctx.lineTo(tx - 32, jawH * 0.78);
+                  ctx.lineTo(tx - 64, jawH * 0.58);
+                }
               } else {
-                ctx.moveTo(tx - 14, VIEW_HEIGHT - jawH * 0.62);
-                ctx.lineTo(tx, VIEW_HEIGHT - jawH - 14);
-                ctx.lineTo(tx + 14, VIEW_HEIGHT - jawH * 0.62);
+                ctx.moveTo(0, VIEW_HEIGHT);
+                ctx.lineTo(VIEW_WIDTH, VIEW_HEIGHT);
+                ctx.lineTo(VIEW_WIDTH, VIEW_HEIGHT - jawH * 0.62);
+                for (let tx = VIEW_WIDTH; tx >= 0; tx -= 64) {
+                  ctx.lineTo(tx - 32, VIEW_HEIGHT - jawH * 0.78);
+                  ctx.lineTo(tx - 64, VIEW_HEIGHT - jawH * 0.58);
+                }
               }
               ctx.closePath();
               ctx.fill();
-              ctx.stroke();
-            }
-          };
-          drawJaw(true);
-          drawJaw(false);
+              // Pointed bone-ivory fangs along jaw edge
+              ctx.fillStyle = '#e8d8b0';
+              ctx.strokeStyle = '#2b120e';
+              ctx.lineWidth = 2;
+              for (let tx = 24; tx < VIEW_WIDTH; tx += 76) {
+                ctx.beginPath();
+                if (isTop) {
+                  ctx.moveTo(tx - 14, jawH * 0.62);
+                  ctx.lineTo(tx, jawH + 14);
+                  ctx.lineTo(tx + 14, jawH * 0.62);
+                } else {
+                  ctx.moveTo(tx - 14, VIEW_HEIGHT - jawH * 0.62);
+                  ctx.lineTo(tx, VIEW_HEIGHT - jawH - 14);
+                  ctx.lineTo(tx + 14, VIEW_HEIGHT - jawH * 0.62);
+                }
+                ctx.closePath();
+                ctx.fill();
+                ctx.stroke();
+              }
+            };
+            drawJaw(true);
+            drawJaw(false);
+          }
         }
         const wormImg = game.assets?.images?.propSandwormHead;
         if (wormImg) {

@@ -481,26 +481,33 @@ export function renderBoss5to8Fg(game, ctx) {
       const baseX = b.x - game.camX;
       const sweepY = GROUND_Y - 34;
       const span = Math.max(24, baseX - tipX);
-      // Segmented mechanical-organic armored kraken tentacle arm
+      // Segmented mechanical-organic armored kraken tentacle arm (W6-ART3 sprite segments with fallback)
+      const segImg = imgs.art3_kraken_seg;
       const segStep = 26;
       const segCount = Math.max(1, Math.floor(span / segStep));
       for (let i = 0; i < segCount; i++) {
         const f = i / Math.max(1, segCount);
         const px = baseX - i * segStep;
         const py = sweepY + Math.sin(f * 10 - (game.time || 0) * 16) * 5;
-        const rad = 16 - f * 4;
-        ctx.fillStyle = i % 2 === 0 ? '#1b4a5e' : '#2a667c';
-        ctx.strokeStyle = '#0a1c26';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.ellipse(px, py, rad * 1.1, rad * 0.85, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        // Glowing cyan bio-rivet node
-        ctx.fillStyle = '#7bf5ff';
-        ctx.beginPath();
-        ctx.arc(px, py - rad * 0.25, 3.2, 0, Math.PI * 2);
-        ctx.fill();
+        if (segImg) {
+          const sw = 44 - f * 8;
+          const sh = sw * (segImg.height / segImg.width);
+          ctx.drawImage(segImg, px - sw / 2, py - sh / 2, sw, sh);
+        } else {
+          const rad = 16 - f * 4;
+          ctx.fillStyle = i % 2 === 0 ? '#1b4a5e' : '#2a667c';
+          ctx.strokeStyle = '#0a1c26';
+          ctx.lineWidth = 2.5;
+          ctx.beginPath();
+          ctx.ellipse(px, py, rad * 1.1, rad * 0.85, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+          // Glowing cyan bio-rivet node
+          ctx.fillStyle = '#7bf5ff';
+          ctx.beginPath();
+          ctx.arc(px, py - rad * 0.25, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       // Mechanical claw tip sprite at leading edge
       const clawImg = imgs.propBossTentacle;

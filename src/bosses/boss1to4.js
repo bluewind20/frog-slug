@@ -260,17 +260,31 @@ export function renderBoss1to4Fg(game, ctx) {
   if (sid === 'desert' && b.state === 'p3_burrow' && b._p3Phase === 'submerged') {
     const tx = (b._p3TrackX || game.player.x) - game.camX;
     ctx.save();
-    ctx.fillStyle = 'rgba(255, 196, 72, 0.72)';
-    ctx.strokeStyle = '#ff4b2b';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.ellipse(tx, GROUND_Y - 6, 46 + Math.sin(game.time * 24) * 6, 16, 0, Math.PI, 0);
-    ctx.fill();
-    ctx.stroke();
+    const mKey = (Math.floor((game.time || 0) * 12) % 2 === 0) ? 'm7_fx_mound_0' : 'm7_fx_mound_1';
+    const mImg = game.assets?.images?.[mKey];
+    if (mImg) {
+      const mw = 96 + Math.sin((game.time || 0) * 24) * 8;
+      const mh = Math.max(32, mw * (mImg.height / mImg.width));
+      ctx.drawImage(mImg, tx - mw / 2, GROUND_Y - mh + 6, mw, mh);
+    } else {
+      ctx.fillStyle = 'rgba(255, 196, 72, 0.72)';
+      ctx.strokeStyle = '#ff4b2b';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(tx, GROUND_Y - 6, 46 + Math.sin(game.time * 24) * 6, 16, 0, Math.PI, 0);
+      ctx.fill();
+      ctx.stroke();
+    }
     ctx.fillStyle = '#ffe94d';
     ctx.font = '700 12px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('⚠ 潜沙预警!', tx, GROUND_Y - 28);
+    const wImg = game.assets?.images?.art3_ui_warn;
+    if (wImg) {
+      ctx.drawImage(wImg, tx - 44, GROUND_Y - 49, 16, 16);
+      ctx.fillText('潜沙预警!', tx + 6, GROUND_Y - 36);
+    } else {
+      ctx.fillText('⚠ 潜沙预警!', tx, GROUND_Y - 36);
+    }
     ctx.restore();
   } else if (sid === 'oasis' && b.state === 'p3_whirlpool' && typeof b._p3VortexX === 'number') {
     const vx = b._p3VortexX - game.camX;

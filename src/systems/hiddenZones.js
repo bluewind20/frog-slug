@@ -235,8 +235,16 @@ export function renderHiddenZoneWorld(game, ctx) {
     }
   } else if (room.exit && room.exit.kind === 'current') {
     const sx = Math.floor(room.exit.x - game.camX);
-    ctx.fillStyle = 'rgba(120,220,255,0.35)'; ctx.fillRect(sx - 26, 150, 52, GROUND_Y - 150);
-    ctx.fillStyle = '#d8f6ff'; ctx.beginPath(); ctx.moveTo(sx - 14, 300); ctx.lineTo(sx + 16, 330); ctx.lineTo(sx - 14, 360); ctx.closePath(); ctx.fill();
+    const curImg = game.assets?.images?.art3_current_exit;
+    if (curImg) {
+      ctx.save();
+      ctx.globalAlpha = 0.88 + 0.12 * Math.sin((game.time || 0) * 5);
+      ctx.drawImage(curImg, sx - 36, GROUND_Y - 170, 72, 160);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = 'rgba(120,220,255,0.35)'; ctx.fillRect(sx - 26, 150, 52, GROUND_Y - 150);
+      ctx.fillStyle = '#d8f6ff'; ctx.beginPath(); ctx.moveTo(sx - 14, 300); ctx.lineTo(sx + 16, 330); ctx.lineTo(sx - 14, 360); ctx.closePath(); ctx.fill();
+    }
   } else if (room.exit) {
     const sx = Math.floor(room.exit.x - game.camX);
     const img = game.assets?.images?.itemPipeMouth;
@@ -249,7 +257,15 @@ export function renderHiddenZoneWorld(game, ctx) {
     const g = ctx.createRadialGradient(sx, sy, 2, sx, sy, 30);
     g.addColorStop(0, 'rgba(255,216,77,0.95)'); g.addColorStop(1, 'rgba(255,170,40,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sx, sy, 30, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#ffb347'; ctx.beginPath(); ctx.ellipse(sx, sy, 10, 14, 0, 0, Math.PI * 2); ctx.fill();
+    const relKey = rel.id === 'relic_form_tadpole' ? 'art3_relic_tadpole'
+      : rel.id === 'relic_form_balloon' ? 'art3_relic_balloon'
+      : rel.id === 'relic_form_frozen' ? 'art3_relic_frozen' : null;
+    const relImg = relKey && game.assets?.images?.[relKey];
+    if (relImg) {
+      ctx.drawImage(relImg, sx - 20, sy - 20, 40, 40);
+    } else {
+      ctx.fillStyle = '#ffb347'; ctx.beginPath(); ctx.ellipse(sx, sy, 10, 14, 0, 0, Math.PI * 2); ctx.fill();
+    }
   }
 }
 
@@ -286,10 +302,15 @@ function drawSoftDune(ctx, game, z) {
   else { ctx.fillStyle = 'rgba(214,176,106,0.8)'; ctx.fillRect(sx, GROUND_Y - 12, z.w, 14); }
 }
 
-// Cave crack in the ceiling (code-drawn): black rift with hanging glow moss.
+// Cave crack in the ceiling (W6-ART3 sprite with code-drawn fallback).
 function drawCrack(ctx, game, z) {
   const sx = Math.floor(z.x - game.camX);
   if (sx < -z.w - 40 || sx > VIEW_WIDTH + 40) return;
+  const img = game.assets?.images?.art3_cave_crack;
+  if (img) {
+    ctx.drawImage(img, sx - 6, z.y - 6, z.w + 12, Math.max(z.h + 10, 64));
+    return;
+  }
   const t = game.time || 0;
   ctx.save();
   ctx.fillStyle = '#05030c';
@@ -307,12 +328,18 @@ function drawCrack(ctx, game, z) {
   ctx.restore();
 }
 
-// Deepsea ice wall (code-drawn). Opened: dark rock crevice behind it.
+// Deepsea ice wall (W6-ART3 sprite with code-drawn fallback).
 function drawIceWall(ctx, game, z) {
   const w = z.wall;
   if (!w) return;
   const sx = Math.floor(w.x - game.camX);
   if (sx < -80 || sx > VIEW_WIDTH + 80) return;
+  const img = game.assets?.images?.[z.opened ? 'art3_ice_wall_broken' : 'art3_ice_wall_full'];
+  if (img) {
+    const dw = Math.max(w.w + 22, 68);
+    ctx.drawImage(img, sx - dw / 2, w.y, dw, w.h);
+    return;
+  }
   ctx.save();
   if (z.opened) {
     ctx.fillStyle = '#04101c';

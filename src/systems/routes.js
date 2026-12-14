@@ -318,12 +318,19 @@ export function renderRouteWorld(game, ctx) {
   if (sx < -140 || sx > VIEW_WIDTH + 140) return;
   const l = r.lever;
   const live = !r.committed;
-  // pole
+  // pole (W6-ART3 lever stand sprite with code fallback)
   ctx.save();
-  ctx.fillStyle = '#5a4630';
-  ctx.fillRect(sx - 4, l.y + 14, 8, GROUND_Y - l.y - 14);
-  ctx.fillStyle = '#3c2e20';
-  ctx.fillRect(sx - 14, GROUND_Y - 8, 28, 8);
+  const standImg = game.assets?.images?.art3_lever_stand;
+  if (standImg && (standImg.complete ?? true) && standImg.naturalWidth !== 0) {
+    const sh = Math.max(72, GROUND_Y - l.y + 8);
+    const sw = (standImg.width / standImg.height) * sh;
+    ctx.drawImage(standImg, sx - sw / 2, GROUND_Y - sh, sw, sh);
+  } else {
+    ctx.fillStyle = '#5a4630';
+    ctx.fillRect(sx - 4, l.y + 14, 8, GROUND_Y - l.y - 14);
+    ctx.fillStyle = '#3c2e20';
+    ctx.fillRect(sx - 14, GROUND_Y - 8, 28, 8);
+  }
   // lever arm flips between up-left (A) and down-right (B)
   const ang = -0.9 + l.flip * 1.8;
   const pulse = l.pulse > 0 ? 1 + l.pulse * 0.6 : 1;
@@ -353,10 +360,17 @@ export function renderRouteWorld(game, ctx) {
   ctx.fillStyle = '#7a5b2c';
   ctx.beginPath(); ctx.arc(sx, l.y + 6, 7, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
-  // sign
+  // sign (W6-ART3 wooden signpost pole sprite with code fallback)
   ctx.save();
-  ctx.fillStyle = '#5a4630';
-  ctx.fillRect(gx - 4, 300, 8, GROUND_Y - 300);
+  const postImg = game.assets?.images?.art3_sign_post;
+  if (postImg && (postImg.complete ?? true) && postImg.naturalWidth !== 0) {
+    const ph = GROUND_Y - 294;
+    const pw = Math.max(24, (postImg.width / postImg.height) * ph);
+    ctx.drawImage(postImg, gx - pw / 2, 294, pw, ph);
+  } else {
+    ctx.fillStyle = '#5a4630';
+    ctx.fillRect(gx - 4, 300, 8, GROUND_Y - 300);
+  }
   // route names/icons live in routes.meta.{A,B} (routes.B holds the B entity data, not the label)
   const meta = r.def.meta || {};
   const aName = meta.A?.name || 'A', bName = meta.B?.name || 'B';

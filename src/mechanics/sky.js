@@ -320,14 +320,26 @@ const skyMechanic = {
       // Non-blocking airship explosion flash & debris on entry (first 1.0s)
       if (m.explodeAnimTimer > 0) {
         const prog = m.explodeAnimTimer / 1.0;
+        const dImgs = ['01', '02', '03', '04'].map((k) => game.assets?.images?.[`fxFXDEBRIS_${k}`]).filter(Boolean);
         ctx.save();
         ctx.fillStyle = `rgba(255, 245, 220, ${prog * 0.65})`;
         ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
-        ctx.fillStyle = '#ff8c38';
         for (let i = 0; i < 10; i++) {
           const dx = VIEW_WIDTH * 0.5 + Math.cos(i * 0.65) * (1 - prog) * 420;
           const dy = 140 + Math.sin(i * 0.65) * (1 - prog) * 260;
-          ctx.fillRect(dx - 8, dy - 5, 16, 10);
+          if (dImgs.length > 0) {
+            const di = dImgs[i % dImgs.length];
+            const sz = 24 + (i % 3) * 6;
+            ctx.save();
+            ctx.translate(dx, dy);
+            ctx.rotate((1 - prog) * 6 + i * 1.1);
+            ctx.globalAlpha = Math.min(1, prog * 1.4);
+            ctx.drawImage(di, -sz / 2, -sz / 2, sz, sz);
+            ctx.restore();
+          } else {
+            ctx.fillStyle = '#ff8c38';
+            ctx.fillRect(dx - 8, dy - 5, 16, 10);
+          }
         }
         ctx.restore();
       }

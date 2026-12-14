@@ -6,7 +6,7 @@ import { initIdleSkits, updateIdleSkits, skitExplosion, interruptSkit } from './
 import { initRoutes, updateRoutes, describeRoute } from './systems/routes.js';
 import { initHiddenZones, updateHiddenZones, getZoneIsolation, describeZone } from './systems/hiddenZones.js';
 import { hydrateProp, hydratePow } from './systems/entityInit.js';
-import { STAGES, createStageData, WORLD_WIDTH, VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from './level.js';
+import { STAGES, createStageData, pickWeightedWeapon, WORLD_WIDTH, VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from './level.js';
 import { getHpTierId, heartUnit, healPlayer } from './systems/hpTier.js';
 import { vehicleDef, vehicleBodyScale, isFreeFlight, vehicleHurtChip, initVehicleRam, tryVehicleRam, updateVehicleRam, scheduleVehicleSupply, vehicleJumpOverride, onVehicleLand, vehicleSpeedOverride, isSkimming, applySkimPin, updateStriderTail, fireStriderSplash, updateBeetle, updateDragonflyDive, updateJetAfterburner, isBurrowed, WALL_KINDS } from './systems/vehicles.js';
 import { getStageCardRects, getTitleRects } from './hud.js';
@@ -2668,6 +2668,9 @@ export class FrogSlugGame {
   }
 
   _spawnPickup(kind, x, y) {
+    if (kind === 'WEAPON') {
+      kind = pickWeightedWeapon(this.stageDef?.weaponWeights, () => this.nextRandom());
+    }
     this.pickups.push({
       kind,
       x,

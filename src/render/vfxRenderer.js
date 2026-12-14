@@ -283,41 +283,48 @@ export function renderGeyserVfx(ctx, h, sx, time, baseY = GROUND_Y, imgs = null)
 
   if (h.underwater) {
     // --- DEEPSEA HYDROTHERMAL BUBBLE VENT ---
-    // Organic jagged deepsea hydrothermal reef vent (layered volcanic rocks, no smooth trapezoid!)
-    ctx.fillStyle = '#142634';
-    ctx.strokeStyle = '#08121a';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(sx - 10, botY + 4);
-    ctx.lineTo(sx - 4, botY - 8);
-    ctx.lineTo(sx + 6, botY - 14);
-    ctx.lineTo(sx + h.w * 0.28, botY - 11);
-    ctx.lineTo(sx + h.w * 0.36, botY - 16);
-    ctx.lineTo(sx + h.w * 0.64, botY - 16);
-    ctx.lineTo(sx + h.w * 0.74, botY - 11);
-    ctx.lineTo(sx + h.w - 4, botY - 13);
-    ctx.lineTo(sx + h.w + 4, botY - 6);
-    ctx.lineTo(sx + h.w + 10, botY + 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    const ventImg = imgs?.art3_deepsea_vent;
+    if (ventImg) {
+      const vw = Math.max(h.w + 24, 88);
+      const vh = Math.round((ventImg.height / ventImg.width) * vw);
+      ctx.drawImage(ventImg, cx - vw / 2, botY - vh + 6, vw, vh);
+    } else {
+      // Organic jagged deepsea hydrothermal reef vent (layered volcanic rocks, no smooth trapezoid!)
+      ctx.fillStyle = '#142634';
+      ctx.strokeStyle = '#08121a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sx - 10, botY + 4);
+      ctx.lineTo(sx - 4, botY - 8);
+      ctx.lineTo(sx + 6, botY - 14);
+      ctx.lineTo(sx + h.w * 0.28, botY - 11);
+      ctx.lineTo(sx + h.w * 0.36, botY - 16);
+      ctx.lineTo(sx + h.w * 0.64, botY - 16);
+      ctx.lineTo(sx + h.w * 0.74, botY - 11);
+      ctx.lineTo(sx + h.w - 4, botY - 13);
+      ctx.lineTo(sx + h.w + 4, botY - 6);
+      ctx.lineTo(sx + h.w + 10, botY + 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
 
-    // Rock highlight facets & glowing crack lines
-    ctx.fillStyle = '#2b4d63';
-    ctx.beginPath();
-    ctx.moveTo(sx + 6, botY - 12);
-    ctx.lineTo(sx + h.w * 0.32, botY - 14);
-    ctx.lineTo(sx + h.w * 0.25, botY - 3);
-    ctx.lineTo(sx + 2, botY - 3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(sx + h.w * 0.66, botY - 14);
-    ctx.lineTo(sx + h.w - 4, botY - 11);
-    ctx.lineTo(sx + h.w - 2, botY - 3);
-    ctx.lineTo(sx + h.w * 0.7, botY - 3);
-    ctx.closePath();
-    ctx.fill();
+      // Rock highlight facets & glowing crack lines
+      ctx.fillStyle = '#2b4d63';
+      ctx.beginPath();
+      ctx.moveTo(sx + 6, botY - 12);
+      ctx.lineTo(sx + h.w * 0.32, botY - 14);
+      ctx.lineTo(sx + h.w * 0.25, botY - 3);
+      ctx.lineTo(sx + 2, botY - 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(sx + h.w * 0.66, botY - 14);
+      ctx.lineTo(sx + h.w - 4, botY - 11);
+      ctx.lineTo(sx + h.w - 2, botY - 3);
+      ctx.lineTo(sx + h.w * 0.7, botY - 3);
+      ctx.closePath();
+      ctx.fill();
+    }
 
     // Bioluminescent vent mouth glow
     const ventPulse = h.active ? 0.85 : 0.35 + Math.sin(time * 5 + seed) * 0.15;
@@ -404,26 +411,33 @@ export function renderGeyserVfx(ctx, h, sx, time, baseY = GROUND_Y, imgs = null)
   }
 
   // --- OASIS NATURAL WATER GEYSER ---
-  // 1) Multi-stone natural mossy spring basin (fits pixel ruins aesthetic!)
-  const stones = [
-    { ox: -h.w * 0.42, oy: -4, rx: 12, ry: 8, col: '#5a6b5e', hi: '#8ca382' },
-    { ox: h.w * 0.42, oy: -4, rx: 12, ry: 8, col: '#526358', hi: '#829a7c' },
-    { ox: -h.w * 0.24, oy: -7, rx: 10, ry: 7, col: '#697864', hi: '#a3b88e' },
-    { ox: h.w * 0.24, oy: -7, rx: 10, ry: 7, col: '#60705e', hi: '#96ad84' },
-    { ox: 0, oy: -5, rx: 13, ry: 6, col: '#4a6668', hi: '#7fb5b8' },
-  ];
-  for (const st of stones) {
-    ctx.fillStyle = st.col;
-    ctx.strokeStyle = '#1d2924';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(cx + st.ox, botY + st.oy, st.rx, st.ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = st.hi;
-    ctx.beginPath();
-    ctx.ellipse(cx + st.ox - 2, botY + st.oy - 2.5, st.rx * 0.55, st.ry * 0.35, 0, 0, Math.PI * 2);
-    ctx.fill();
+  // 1) Natural mossy spring basin (W6-ART3 sprite with multi-stone fallback)
+  const basinImg = imgs?.art3_oasis_basin;
+  if (basinImg) {
+    const bw = Math.max(h.w * 1.25, 86);
+    const bh = Math.round((basinImg.height / basinImg.width) * bw);
+    ctx.drawImage(basinImg, cx - bw / 2, botY - bh + 8, bw, bh);
+  } else {
+    const stones = [
+      { ox: -h.w * 0.42, oy: -4, rx: 12, ry: 8, col: '#5a6b5e', hi: '#8ca382' },
+      { ox: h.w * 0.42, oy: -4, rx: 12, ry: 8, col: '#526358', hi: '#829a7c' },
+      { ox: -h.w * 0.24, oy: -7, rx: 10, ry: 7, col: '#697864', hi: '#a3b88e' },
+      { ox: h.w * 0.24, oy: -7, rx: 10, ry: 7, col: '#60705e', hi: '#96ad84' },
+      { ox: 0, oy: -5, rx: 13, ry: 6, col: '#4a6668', hi: '#7fb5b8' },
+    ];
+    for (const st of stones) {
+      ctx.fillStyle = st.col;
+      ctx.strokeStyle = '#1d2924';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx + st.ox, botY + st.oy, st.rx, st.ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = st.hi;
+      ctx.beginPath();
+      ctx.ellipse(cx + st.ox - 2, botY + st.oy - 2.5, st.rx * 0.55, st.ry * 0.35, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   if (baseY < GROUND_Y - 4) renderGeyserSurfaceVfx(ctx, h, cx, baseY, time, seed);
@@ -650,7 +664,7 @@ export function renderCloudSeaGapVfx(ctx, x1, w, groundY, time, imgs = null) {
 }
 
 // ==================== 4. SPACE LASER GATE ====================
-export function renderLaserGateVfx(ctx, h, sx, time) {
+export function renderLaserGateVfx(ctx, h, sx, time, imgs = null) {
   const topY = 198;
   const beamTop = 212;
   const beamBot = GROUND_Y - 10;
@@ -665,8 +679,16 @@ export function renderLaserGateVfx(ctx, h, sx, time) {
 
   ctx.save();
 
-  // Helper to draw detailed sci-fi emitter pylon
+  // Helper to draw detailed sci-fi emitter pylon (W6-ART3 sprite with procedural fallback)
   const drawEmitter = (y, pointingDown) => {
+    const eImg = imgs?.[pointingDown ? 'art3_laser_emitter_top' : 'art3_laser_emitter_bot'];
+    if (eImg) {
+      const ew = 48;
+      const eh = 36;
+      const ey = pointingDown ? y - 14 : y - 22;
+      ctx.drawImage(eImg, sx - ew / 2, ey, ew, eh);
+      return;
+    }
     const dir = pointingDown ? 1 : -1;
     ctx.save();
     ctx.translate(sx, y);
@@ -1095,8 +1117,15 @@ export function renderMagmaPillarVfx(ctx, sx, active, time, idx = 0, imgs = null
     ctx.lineWidth = 3;
     ctx.font = '900 11px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
-    ctx.strokeText('⚠ 岩浆喷发!', sx, botY - 28);
-    ctx.fillText('⚠ 岩浆喷发!', sx, botY - 28);
+    const wImg = imgs?.art3_ui_warn;
+    if (wImg) {
+      ctx.drawImage(wImg, sx - 38, botY - 40, 16, 16);
+      ctx.strokeText('岩浆喷发!', sx + 8, botY - 28);
+      ctx.fillText('岩浆喷发!', sx + 8, botY - 28);
+    } else {
+      ctx.strokeText('⚠ 岩浆喷发!', sx, botY - 28);
+      ctx.fillText('⚠ 岩浆喷发!', sx, botY - 28);
+    }
     ctx.restore();
     return;
   }
@@ -1206,34 +1235,41 @@ export function renderMagmaPillarVfx(ctx, sx, active, time, idx = 0, imgs = null
 }
 
 // ==================== 8. QUICKSAND VORTEX PIT ====================
-export function renderQuicksandVfx(ctx, sx, w, groundY, time) {
+export function renderQuicksandVfx(ctx, sx, w, groundY, time, imgs = null) {
   const cx = sx + w * 0.5;
   ctx.save();
-
-  // Softly feathered elliptical sinking pit (no hard rectangular bar!)
-  const pitGrad = ctx.createRadialGradient(cx, groundY + 2, w * 0.08, cx, groundY + 2, w * 0.54);
-  pitGrad.addColorStop(0, 'rgba(116, 72, 20, 0.92)');
-  pitGrad.addColorStop(0.52, 'rgba(182, 122, 38, 0.82)');
-  pitGrad.addColorStop(0.84, 'rgba(218, 158, 64, 0.42)');
-  pitGrad.addColorStop(1, 'rgba(218, 158, 64, 0)');
-  ctx.fillStyle = pitGrad;
-  ctx.beginPath();
-  ctx.ellipse(cx, groundY + 2, w * 0.54, 15, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Concentric swirling sand vortex arcs pulling inward
-  ctx.lineCap = 'round';
-  for (let i = 0; i < 4; i++) {
-    const p = ((time * 0.7 + i * 0.25) % 1);
-    const rx = Math.max(8, (1 - p) * (w * 0.44));
-    const ry = Math.max(2, (1 - p) * 9.5);
-    const alpha = Math.sin(p * Math.PI) * 0.82;
-    const rotStart = time * 2.8 + i * 1.6;
-    ctx.strokeStyle = i % 2 === 0 ? `rgba(255, 232, 146, ${alpha})` : `rgba(128, 76, 20, ${alpha})`;
-    ctx.lineWidth = 2.0;
+  const qImg = imgs?.art3_quicksand_pit;
+  if (qImg) {
+    const qw = w + 18;
+    const qh = Math.max(30, Math.round((qImg.height / qImg.width) * qw));
+    const pulse = 1 + Math.sin(time * 3.5 + cx * 0.02) * 0.03;
+    ctx.drawImage(qImg, cx - (qw * pulse) / 2, groundY - qh * 0.42, qw * pulse, qh);
+  } else {
+    // Softly feathered elliptical sinking pit (no hard rectangular bar!)
+    const pitGrad = ctx.createRadialGradient(cx, groundY + 2, w * 0.08, cx, groundY + 2, w * 0.54);
+    pitGrad.addColorStop(0, 'rgba(116, 72, 20, 0.92)');
+    pitGrad.addColorStop(0.52, 'rgba(182, 122, 38, 0.82)');
+    pitGrad.addColorStop(0.84, 'rgba(218, 158, 64, 0.42)');
+    pitGrad.addColorStop(1, 'rgba(218, 158, 64, 0)');
+    ctx.fillStyle = pitGrad;
     ctx.beginPath();
-    ctx.ellipse(cx, groundY + 1, rx, ry, 0, rotStart, rotStart + Math.PI * 1.15);
-    ctx.stroke();
+    ctx.ellipse(cx, groundY + 2, w * 0.54, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Concentric swirling sand vortex arcs pulling inward
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 4; i++) {
+      const p = ((time * 0.7 + i * 0.25) % 1);
+      const rx = Math.max(8, (1 - p) * (w * 0.44));
+      const ry = Math.max(2, (1 - p) * 9.5);
+      const alpha = Math.sin(p * Math.PI) * 0.82;
+      const rotStart = time * 2.8 + i * 1.6;
+      ctx.strokeStyle = i % 2 === 0 ? `rgba(255, 232, 146, ${alpha})` : `rgba(128, 76, 20, ${alpha})`;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.ellipse(cx, groundY + 1, rx, ry, 0, rotStart, rotStart + Math.PI * 1.15);
+      ctx.stroke();
+    }
   }
 
   // Shifting sand grain highlights around rim
@@ -1248,7 +1284,7 @@ export function renderQuicksandVfx(ctx, sx, w, groundY, time) {
 }
 
 // ==================== 9. VALLEY STAMPEDE EDGE WARNING ====================
-export function renderStampedeWarningVfx(ctx, time, warnTimer) {
+export function renderStampedeWarningVfx(ctx, time, warnTimer, imgs = null) {
   const pulse = 0.5 + 0.5 * Math.sin(time * 16);
   ctx.save();
 
@@ -1289,7 +1325,13 @@ export function renderStampedeWarningVfx(ctx, time, warnTimer) {
   ctx.fillStyle = '#ffe55c';
   ctx.font = '900 16px "Microsoft YaHei", Impact, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('⚠ 羊群踩踏', bx + 66, by + 52);
+  const swImg = imgs?.art3_ui_warn;
+  if (swImg) {
+    ctx.drawImage(swImg, bx + 12, by + 36, 20, 20);
+    ctx.fillText('羊群踩踏', bx + 74, by + 52);
+  } else {
+    ctx.fillText('⚠ 羊群踩踏', bx + 66, by + 52);
+  }
 
   ctx.fillStyle = '#ffffff';
   ctx.font = '700 13px Consolas, monospace';
@@ -2595,7 +2637,7 @@ export function renderPanoramicBackdrop(ctx, img, progress = 0.5, opts = {}) {
 }
 
 // High-speed non-repeating river rapids foam, drifting lotus pads & sunlit spray for Oasis Lily Raft
-export function renderOasisRaftRapidsVfx(ctx, scrollDist, time) {
+export function renderOasisRaftRapidsVfx(ctx, scrollDist, time, imgs = null) {
   ctx.save();
   const waterTop = 376;
 
@@ -2623,7 +2665,8 @@ export function renderOasisRaftRapidsVfx(ctx, scrollDist, time) {
     ctx.stroke();
   }
 
-  // 2) Drifting small decorative lily leaves & white blossom petals sweeping down the rapids
+  // 2) Drifting small decorative lily leaves & lotus buds sweeping down the rapids
+  const miniLily = imgs?.art3_mini_lily;
   const leafStride = 230;
   const leafTravel = scrollDist * 1.15;
   const l0 = Math.floor((leafTravel - 80) / leafStride);
@@ -2633,19 +2676,25 @@ export function renderOasisRaftRapidsVfx(ctx, scrollDist, time) {
     if (hash01(seed * 2.3) < 0.32) continue;
     const lx = slot * leafStride - leafTravel;
     const ly = waterTop + 26 + hash01(seed * 8.9) * 82 + Math.sin(time * 4.2 + slot) * 3;
-    const rx = 14 + hash01(seed * 12.1) * 14;
-    const ry = rx * 0.36;
-    ctx.fillStyle = 'rgba(46, 152, 82, 0.58)';
-    ctx.beginPath();
-    ctx.ellipse(lx, ly, rx, ry, 0, 0.25, Math.PI * 1.85);
-    ctx.lineTo(lx, ly);
-    ctx.closePath();
-    ctx.fill();
-    if (hash01(seed * 16.7) > 0.6) {
-      ctx.fillStyle = 'rgba(255, 196, 224, 0.72)';
+    if (miniLily) {
+      const lw = 34 + hash01(seed * 12.1) * 22;
+      const lh = lw * (miniLily.height / miniLily.width);
+      ctx.drawImage(miniLily, lx - lw / 2, ly - lh / 2, lw, lh);
+    } else {
+      const rx = 14 + hash01(seed * 12.1) * 14;
+      const ry = rx * 0.36;
+      ctx.fillStyle = 'rgba(46, 152, 82, 0.58)';
       ctx.beginPath();
-      ctx.arc(lx - 2, ly - 3, 3.2, 0, Math.PI * 2);
+      ctx.ellipse(lx, ly, rx, ry, 0, 0.25, Math.PI * 1.85);
+      ctx.lineTo(lx, ly);
+      ctx.closePath();
       ctx.fill();
+      if (hash01(seed * 16.7) > 0.6) {
+        ctx.fillStyle = 'rgba(255, 196, 224, 0.72)';
+        ctx.beginPath();
+        ctx.arc(lx - 2, ly - 3, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 
@@ -2666,10 +2715,11 @@ export function renderOasisRaftRapidsVfx(ctx, scrollDist, time) {
 }
 
 // High-speed non-repeating mine timber posts, flickering lanterns & cave speed streaks for Cave Minecart
-export function renderMinecartSpeedVfx(ctx, camX, time) {
+export function renderMinecartSpeedVfx(ctx, camX, time, imgs = null) {
   ctx.save();
 
   // 1) Passing mine tunnel timber beams & warm hanging lantern halos (monotonically seeded!)
+  const postImg = imgs?.art3_mine_post;
   const beamStride = 340;
   const travel = camX * 0.92;
   const b0 = Math.floor((travel - 90) / beamStride);
@@ -2677,26 +2727,37 @@ export function renderMinecartSpeedVfx(ctx, camX, time) {
   for (let slot = b0; slot <= b1; slot++) {
     const seed = slot * 21.7 + 3.3;
     const bx = slot * beamStride - travel + (hash01(seed * 4.1) - 0.5) * 44;
-    // Vertical timber post silhouette (subtle translucent depth so gameplay stays crisp)
-    ctx.fillStyle = 'rgba(22, 13, 8, 0.34)';
-    ctx.fillRect(bx - 12, 0, 24, VIEW_HEIGHT);
-    ctx.fillStyle = 'rgba(54, 34, 18, 0.26)';
-    ctx.fillRect(bx - 8, 0, 6, VIEW_HEIGHT);
+    if (postImg) {
+      ctx.save();
+      ctx.globalAlpha = 0.58;
+      ctx.drawImage(postImg, bx - 22, 60, 128, VIEW_HEIGHT - 60);
+      ctx.restore();
+    } else {
+      // Vertical timber post silhouette (subtle translucent depth so gameplay stays crisp)
+      ctx.fillStyle = 'rgba(22, 13, 8, 0.34)';
+      ctx.fillRect(bx - 12, 0, 24, VIEW_HEIGHT);
+      ctx.fillStyle = 'rgba(54, 34, 18, 0.26)';
+      ctx.fillRect(bx - 8, 0, 6, VIEW_HEIGHT);
+    }
 
-    // Warm flickering mine lantern hung on alternate beams
+    // Warm flickering mine lantern halo hung on alternate beams
     if (hash01(seed * 9.3) > 0.35) {
-      const ly = 112 + hash01(seed * 13.7) * 56;
+      const lx = postImg ? bx + 54 : bx + 14;
+      const ly = postImg ? 165 : (112 + hash01(seed * 13.7) * 56);
       const flicker = 0.85 + 0.15 * Math.sin(time * 13 + slot * 4.1);
-      const lg = ctx.createRadialGradient(bx + 14, ly, 3, bx + 14, ly, 68 * flicker);
-      lg.addColorStop(0, `rgba(255, 224, 132, ${0.58 * flicker})`);
-      lg.addColorStop(0.42, `rgba(255, 164, 62, ${0.24 * flicker})`);
+      const rad = (postImg ? 62 : 68) * flicker;
+      const lg = ctx.createRadialGradient(lx, ly, 3, lx, ly, rad);
+      lg.addColorStop(0, `rgba(255, 224, 132, ${(postImg ? 0.46 : 0.58) * flicker})`);
+      lg.addColorStop(0.45, `rgba(255, 164, 62, ${(postImg ? 0.18 : 0.24) * flicker})`);
       lg.addColorStop(1, 'rgba(255, 140, 40, 0)');
       ctx.fillStyle = lg;
       ctx.beginPath();
-      ctx.arc(bx + 14, ly, 68 * flicker, 0, Math.PI * 2);
+      ctx.arc(lx, ly, rad, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ffe999';
-      ctx.fillRect(bx + 11, ly - 4, 6, 8);
+      if (!postImg) {
+        ctx.fillStyle = '#ffe999';
+        ctx.fillRect(bx + 11, ly - 4, 6, 8);
+      }
     }
   }
 

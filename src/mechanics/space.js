@@ -348,58 +348,66 @@ const spaceMechanic = {
       ctx.restore();
     }
 
-    // Airlock entrance armored blast doors animation (1.0s parting titanium bulkhead doors)
+    // Airlock entrance armored blast doors animation (1.0s parting titanium bulkhead doors; W6-ART3 sprites with fallback)
     if (m.airlockTimer > 0) {
       const prog = m.airlockTimer / 1.0;
       const doorW = Math.round((VIEW_WIDTH * 0.5) * prog);
+      const doorL = game.assets?.images?.art3_airlock_door_l;
+      const doorR = game.assets?.images?.art3_airlock_door_r;
       ctx.save();
-      const drawBlastDoor = (x0, w, isLeft) => {
-        if (w <= 2) return;
-        const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
-        g.addColorStop(0, isLeft ? '#182438' : '#2d3f5e');
-        g.addColorStop(0.5, '#243550');
-        g.addColorStop(1, isLeft ? '#2d3f5e' : '#182438');
-        ctx.fillStyle = g;
-        ctx.fillRect(x0, 0, w, VIEW_HEIGHT);
+      if (doorL && doorR && doorW > 2) {
+        const halfW = VIEW_WIDTH * 0.5;
+        ctx.drawImage(doorL, doorW - halfW, 0, halfW, VIEW_HEIGHT);
+        ctx.drawImage(doorR, VIEW_WIDTH - doorW, 0, halfW, VIEW_HEIGHT);
+      } else {
+        const drawBlastDoor = (x0, w, isLeft) => {
+          if (w <= 2) return;
+          const g = ctx.createLinearGradient(x0, 0, x0 + w, 0);
+          g.addColorStop(0, isLeft ? '#182438' : '#2d3f5e');
+          g.addColorStop(0.5, '#243550');
+          g.addColorStop(1, isLeft ? '#2d3f5e' : '#182438');
+          ctx.fillStyle = g;
+          ctx.fillRect(x0, 0, w, VIEW_HEIGHT);
 
-        // Recessed armor paneling & hydraulic ribs
-        ctx.strokeStyle = '#0e1726';
-        ctx.lineWidth = 3;
-        for (let py = 64; py < VIEW_HEIGHT; py += 120) {
+          // Recessed armor paneling & hydraulic ribs
+          ctx.strokeStyle = '#0e1726';
+          ctx.lineWidth = 3;
+          for (let py = 64; py < VIEW_HEIGHT; py += 120) {
+            ctx.beginPath();
+            ctx.moveTo(x0, py);
+            ctx.lineTo(x0 + w, py);
+            ctx.stroke();
+            ctx.fillStyle = '#3b5175';
+            ctx.fillRect(x0 + 8, py + 6, Math.max(0, w - 16), 4);
+          }
+
+          // Yellow-black hazard edge strip on the parting seam
+          const edgeX = isLeft ? x0 + w - 18 : x0;
+          ctx.fillStyle = '#e5a922';
+          ctx.fillRect(edgeX, 0, 18, VIEW_HEIGHT);
+          ctx.fillStyle = '#181c24';
+          for (let hy = -20; hy < VIEW_HEIGHT + 20; hy += 28) {
+            ctx.beginPath();
+            ctx.moveTo(edgeX, hy);
+            ctx.lineTo(edgeX + 18, hy + 12);
+            ctx.lineTo(edgeX + 18, hy + 24);
+            ctx.lineTo(edgeX, hy + 12);
+            ctx.closePath();
+            ctx.fill();
+          }
+
+          // Glowing cyan pressure seal seam
+          const seamX = isLeft ? x0 + w : x0;
+          ctx.strokeStyle = '#6ef2ff';
+          ctx.lineWidth = 4;
           ctx.beginPath();
-          ctx.moveTo(x0, py);
-          ctx.lineTo(x0 + w, py);
+          ctx.moveTo(seamX, 0);
+          ctx.lineTo(seamX, VIEW_HEIGHT);
           ctx.stroke();
-          ctx.fillStyle = '#3b5175';
-          ctx.fillRect(x0 + 8, py + 6, Math.max(0, w - 16), 4);
-        }
-
-        // Yellow-black hazard edge strip on the parting seam
-        const edgeX = isLeft ? x0 + w - 18 : x0;
-        ctx.fillStyle = '#e5a922';
-        ctx.fillRect(edgeX, 0, 18, VIEW_HEIGHT);
-        ctx.fillStyle = '#181c24';
-        for (let hy = -20; hy < VIEW_HEIGHT + 20; hy += 28) {
-          ctx.beginPath();
-          ctx.moveTo(edgeX, hy);
-          ctx.lineTo(edgeX + 18, hy + 12);
-          ctx.lineTo(edgeX + 18, hy + 24);
-          ctx.lineTo(edgeX, hy + 12);
-          ctx.closePath();
-          ctx.fill();
-        }
-
-        // Glowing cyan pressure seal seam
-        const seamX = isLeft ? x0 + w : x0;
-        ctx.strokeStyle = '#6ef2ff';
-        ctx.lineWidth = 4;
-        ctx.beginPath();
-        ctx.moveTo(seamX, 0);
-        ctx.lineTo(seamX, VIEW_HEIGHT);
-        ctx.stroke();
-      };
-      drawBlastDoor(0, doorW, true);
-      drawBlastDoor(VIEW_WIDTH - doorW, doorW, false);
+        };
+        drawBlastDoor(0, doorW, true);
+        drawBlastDoor(VIEW_WIDTH - doorW, doorW, false);
+      }
       ctx.restore();
     }
   },

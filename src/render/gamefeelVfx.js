@@ -622,44 +622,69 @@ export function renderLivingWorldBg(ctx, game) {
   if (!cfg) return;
   const t = game.time || 0;
   const camX = game.camX || 0;
+  const imgs = game.assets?.images;
   ctx.save();
-  if (cfg.birds) {
+  const indoors = Boolean(
+    game.hiddenZone?.active ||
+    game.mechanic?.swimMode ||
+    game.mechanic?.inSecretTunnel ||
+    game.mechanic?.wormState === 'inside' ||
+    (game.route?.active && game.route?.chosen === 'B' && (game.stage?.id === 'ocean' || game.stage?.id === 'sky'))
+  );
+  if (cfg.birds && !indoors) {
+    const b0 = imgs?.art3_bg_bird_0;
+    const b1 = imgs?.art3_bg_bird_1;
     ctx.strokeStyle = cfg.birds;
     ctx.lineWidth = 2;
     for (let i = 0; i < 4; i++) {
       const span = VIEW_WIDTH + 240;
       const bx = ((i * 337 + t * (38 + i * 9) - camX * 0.25) % span + span) % span - 120;
       const by = 70 + i * 26 + Math.sin(t * 1.3 + i * 2.1) * 10;
-      const flap = Math.sin(t * 9 + i * 1.7) * 5;
-      ctx.beginPath();
-      ctx.moveTo(bx - 9, by - flap);
-      ctx.quadraticCurveTo(bx - 4, by - 4, bx, by);
-      ctx.quadraticCurveTo(bx + 4, by - 4, bx + 9, by - flap);
-      ctx.stroke();
+      if (b0 && b1) {
+        const bi = Math.sin(t * 9 + i * 1.7) >= 0 ? b0 : b1;
+        ctx.drawImage(bi, bx - 16, by - 11, 32, 22);
+      } else {
+        const flap = Math.sin(t * 9 + i * 1.7) * 5;
+        ctx.beginPath();
+        ctx.moveTo(bx - 9, by - flap);
+        ctx.quadraticCurveTo(bx - 4, by - 4, bx, by);
+        ctx.quadraticCurveTo(bx + 4, by - 4, bx + 9, by - flap);
+        ctx.stroke();
+      }
     }
   }
   if (cfg.flags && !game.activeLockEncounter?.isBossZone) {
     // Wind-blown goat-army banners planted along the route (world-anchored)
+    const flagImg = imgs?.art3_goat_banner;
     const first = Math.floor((camX - 200) / 1150);
     for (let k = first; k <= first + 2; k++) {
       const wx = k * 1150 + 380;
       const fx = wx - camX;
       if (fx < -80 || fx > VIEW_WIDTH + 80) continue;
-      ctx.fillStyle = '#3c2a1a';
-      ctx.fillRect(fx, GROUND_Y - 118, 4, 118);
-      ctx.fillStyle = k % 2 === 0 ? '#b8322a' : '#c9852a';
-      ctx.beginPath();
-      ctx.moveTo(fx + 4, GROUND_Y - 116);
-      for (let s = 1; s <= 6; s++) {
-        const px = fx + 4 + s * 7;
-        ctx.lineTo(px, GROUND_Y - 116 + Math.sin(t * 7 + s * 0.9 + k) * 3 * (s / 6));
+      if (flagImg) {
+        const sway = Math.sin(t * 4 + k) * 0.03;
+        ctx.save();
+        ctx.translate(fx, GROUND_Y);
+        ctx.rotate(sway);
+        ctx.drawImage(flagImg, -20, -124, 62, 124);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#3c2a1a';
+        ctx.fillRect(fx, GROUND_Y - 118, 4, 118);
+        ctx.fillStyle = k % 2 === 0 ? '#b8322a' : '#c9852a';
+        ctx.beginPath();
+        ctx.moveTo(fx + 4, GROUND_Y - 116);
+        for (let s = 1; s <= 6; s++) {
+          const px = fx + 4 + s * 7;
+          ctx.lineTo(px, GROUND_Y - 116 + Math.sin(t * 7 + s * 0.9 + k) * 3 * (s / 6));
+        }
+        for (let s = 6; s >= 0; s--) {
+          const px = fx + 4 + s * 7;
+          ctx.lineTo(px, GROUND_Y - 92 + Math.sin(t * 7 + s * 0.9 + k + 0.4) * 3 * (s / 6));
+        }
+        ctx.closePath();
+        ctx.fill();
       }
-      for (let s = 6; s >= 0; s--) {
-        const px = fx + 4 + s * 7;
-        ctx.lineTo(px, GROUND_Y - 92 + Math.sin(t * 7 + s * 0.9 + k + 0.4) * 3 * (s / 6));
-      }
-      ctx.closePath();
-      ctx.fill();
     }
   }
   ctx.restore();

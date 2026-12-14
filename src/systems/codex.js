@@ -52,7 +52,7 @@ export const ENEMY_CODEX_LIST = [
   { id: 'jet', name: '喷气机羊', sprite: 'enemyJet', desc: '低空俯冲，可被青蛙舌钩骑乘' },
   { id: 'astro', name: '宇航激光羊', sprite: 'enemyAstro', desc: '低重力空间站精锐步兵' },
   { id: 'ufo', name: '外星侦察碟', sprite: 'enemyUfo', desc: '悬浮发射三向等离子光球' },
-  { id: 'wizard', name: '返祖巫师羊', sprite: 'goatIdle', desc: '法杖光球会把青蛙变回蝌蚪，快找成长虫' },
+  { id: 'wizard', name: '返祖巫师羊', sprite: 'art2_wizard_goat_0', desc: '法杖光球会把青蛙变回蝌蚪，快找成长虫' },
   { id: 'mech', name: '重装机甲羊', sprite: 'enemyMech', desc: '厚甲三连散射精英机甲' },
 ];
 
@@ -156,9 +156,9 @@ export function renderStageCollectible(ctx, game) {
   ctx.arc(sx, sy, 28, 0, Math.PI * 2);
   ctx.fill();
 
-  const img = game.assets?.images?.coinTadpole;
+  const img = game.assets?.images?.[`art3_${col.id}`] || game.assets?.images?.coinTadpole;
   if (img) {
-    ctx.drawImage(img, sx - 18, sy - 18, 36, 36);
+    ctx.drawImage(img, sx - 20, sy - 20, 40, 40);
   } else {
     ctx.fillStyle = '#ffd84d';
     ctx.beginPath();
@@ -313,13 +313,29 @@ export function renderCodexOverlay(ctx, game) {
       ctx.fillRect(bx, by, 336, 56);
       ctx.strokeRect(bx, by, 336, 56);
 
+      const rImg = game.assets?.images?.[`art3_${item.id}`];
+      const starImg = game.assets?.images?.[found ? 'art3_ui_star_on' : 'art3_ui_star_off'];
+      const textX = rImg ? bx + 54 : bx + 16;
+      const textW = rImg ? 268 : 304;
+      if (rImg) {
+        ctx.save();
+        ctx.globalAlpha = found ? 1 : 0.32;
+        if (!found) ctx.filter = 'brightness(0.2)';
+        ctx.drawImage(rImg, bx + 8, by + 8, 40, 40);
+        ctx.restore();
+      }
       ctx.fillStyle = found ? '#ffd84d' : '#6f7e8e';
       ctx.font = '700 14px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'left';
-      ft(ctx, found ? `★ ${item.name} (${item.stageId})` : `☆ 隐藏文物 (${item.stageId})`, bx + 16, by + 24, 304);
+      if (starImg) {
+        ctx.drawImage(starImg, textX, by + 11, 14, 14);
+        ft(ctx, found ? `${item.name} (${item.stageId})` : `隐藏文物 (${item.stageId})`, textX + 18, by + 24, textW - 18);
+      } else {
+        ft(ctx, found ? `★ ${item.name} (${item.stageId})` : `☆ 隐藏文物 (${item.stageId})`, textX, by + 24, textW);
+      }
       ctx.fillStyle = '#b4c6d8';
       ctx.font = '400 12px "Microsoft YaHei", sans-serif';
-      ft(ctx, found ? item.desc : '隐藏在关卡高台或密道中', bx + 16, by + 44, 304);
+      ft(ctx, found ? item.desc : '隐藏在关卡高台或密道中', textX, by + 44, textW);
     }
     // W6-M8: form-secret relics row
     const formFound = FORM_COLLECTIBLES.filter((f) => savedCols.includes(f.id)).length;
@@ -327,6 +343,7 @@ export function renderCodexOverlay(ctx, game) {
     ctx.font = '700 13px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'left';
     ctx.fillText(`变身秘宝 ${formFound}/${FORM_COLLECTIBLES.length}`, 126, 414);
+    const FORM_RELIC_ICON = { tadpole: 'art3_relic_tadpole', balloon: 'art3_relic_balloon', frozen: 'art3_relic_frozen' };
     const FORM_ICON = { tadpole: 'formTadpole0', balloon: 'formBalloon0', frozen: 'formFrozen0' };
     for (let i = 0; i < FORM_COLLECTIBLES.length; i++) {
       const item = FORM_COLLECTIBLES[i];
@@ -338,7 +355,7 @@ export function renderCodexOverlay(ctx, game) {
       ctx.lineWidth = 2;
       ctx.fillRect(bx, by, 228, 52);
       ctx.strokeRect(bx, by, 228, 52);
-      const img = game.assets?.images?.[FORM_ICON[item.form]];
+      const img = game.assets?.images?.[FORM_RELIC_ICON[item.form]] || game.assets?.images?.[FORM_ICON[item.form]];
       if (img) {
         const s = Math.min(40 / img.width, 40 / img.height);
         const iw = img.width * s, ih = img.height * s;
@@ -348,10 +365,16 @@ export function renderCodexOverlay(ctx, game) {
         ctx.drawImage(img, bx + 6 + (40 - iw) / 2, by + 6 + (40 - ih) / 2, iw, ih);
         ctx.restore();
       }
+      const fStarImg = game.assets?.images?.[found ? 'art3_ui_star_on' : 'art3_ui_star_off'];
       ctx.textAlign = 'left';
       ctx.fillStyle = found ? '#6ee0ff' : '#6f7e8e';
       ctx.font = '700 13px "Microsoft YaHei", sans-serif';
-      ft(ctx, found ? `★ ${item.name}` : '☆ 变身秘宝', bx + 54, by + 22, 168);
+      if (fStarImg) {
+        ctx.drawImage(fStarImg, bx + 52, by + 10, 14, 14);
+        ft(ctx, found ? item.name : '变身秘宝', bx + 70, by + 22, 152);
+      } else {
+        ft(ctx, found ? `★ ${item.name}` : '☆ 变身秘宝', bx + 54, by + 22, 168);
+      }
       ctx.fillStyle = '#b4c6d8';
       ctx.font = '400 11px "Microsoft YaHei", sans-serif';
       ft(ctx, found ? `(${item.stageId})` : '需要变身才能进入的秘密房间', bx + 54, by + 40, 168);

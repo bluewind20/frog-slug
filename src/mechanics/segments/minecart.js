@@ -238,7 +238,7 @@ export function updateMinecart(game, cart, dt, host) {
 // Dual mode: both rails until the junction is committed, afterwards only the rail that was taken.
 export function renderMinecartRails(game, ctx, cart) {
   if (!cart || cart.state !== 'active') return;
-  renderMinecartSpeedVfx(ctx, game.camX || 0, game.time || 0);
+  renderMinecartSpeedVfx(ctx, game.camX || 0, game.time || 0, game.assets?.images);
   const railImg = game.assets?.images?.propMineRail;
   ctx.save();
   cart.tracks.forEach((tr, ti) => {
@@ -390,18 +390,34 @@ export function renderMinecartJunction(game, ctx, cart) {
   // pole
   ctx.fillStyle = '#5a4630';
   ctx.fillRect(gx - 4, 70, 8, cart.tracks[0].y + 6 - 70);
+  const plateImg = game.assets?.images?.art2_sign_plate;
   const plate = (y, label, active, color) => {
     const blink = active && live ? 0.75 + 0.25 * Math.sin(t * 8) : 0;
-    ctx.fillStyle = active ? color : '#4a4540';
-    ctx.strokeStyle = active ? `rgba(255,255,255,${0.6 + 0.4 * blink})` : '#2a2724';
-    ctx.lineWidth = active ? 3 : 2;
-    ctx.beginPath();
-    ctx.rect(gx - 4, y - 18, 148, 36);
-    ctx.fill(); ctx.stroke();
+    if (plateImg) {
+      ctx.save();
+      ctx.globalAlpha = active ? 1 : 0.52;
+      ctx.drawImage(plateImg, gx - 6, y - 22, 156, 44);
+      if (active) {
+        ctx.strokeStyle = `rgba(255,255,255,${0.5 + 0.45 * blink})`;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(gx - 3, y - 18, 148, 36);
+      }
+      ctx.restore();
+    } else {
+      ctx.fillStyle = active ? color : '#4a4540';
+      ctx.strokeStyle = active ? `rgba(255,255,255,${0.6 + 0.4 * blink})` : '#2a2724';
+      ctx.lineWidth = active ? 3 : 2;
+      ctx.beginPath();
+      ctx.rect(gx - 4, y - 18, 148, 36);
+      ctx.fill(); ctx.stroke();
+    }
     ctx.font = '700 15px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillStyle = active ? '#2a1a08' : '#9a9388';
-    ctx.fillText(label, gx + 4, y + 5);
+    ctx.fillStyle = active ? '#fff8d0' : '#a8a095';
+    ctx.strokeStyle = '#1b1106';
+    ctx.lineWidth = 3;
+    ctx.strokeText(label, gx + 6, y + 5);
+    ctx.fillText(label, gx + 6, y + 5);
   };
   plate(100, '↑ 高架线 (跳/上)', hi, '#ffb45a');
   plate(146, '↓ 地下河 (下)', !hi, '#9be36a');

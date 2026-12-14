@@ -202,7 +202,7 @@ const oasisMechanic = {
         });
       }
       // High-speed non-repeating river rapids foam, drifting lotus leaves & spray
-      renderOasisRaftRapidsVfx(ctx, game.time * 175 + (m.raftX - (m.raftFromX || 3600)) * 0.6, game.time || 0);
+      renderOasisRaftRapidsVfx(ctx, game.time * 175 + (m.raftX - (m.raftFromX || 3600)) * 0.6, game.time || 0, game.assets?.images);
 
       // Render giant lily pad raft UNDER player feet so hero stands clearly on top of it!
       const sx = m.raftX - game.camX;
@@ -223,6 +223,7 @@ const oasisMechanic = {
 
   onRenderFg(game, ctx) {
     if (!game.mechanic || !Array.isArray(game.enemies)) return;
+    const dImg = game.assets?.images?.art3_ui_doused;
     for (const e of game.enemies) {
       if (!e._waterSlow) continue;
       const ix = e.x - game.camX + 20;
@@ -230,30 +231,34 @@ const oasisMechanic = {
       if (ix < -20 || ix > VIEW_WIDTH + 20) continue;
       ctx.save();
       ctx.translate(ix, iy);
-      // Water drop icon (~9x13)
-      ctx.beginPath();
-      ctx.moveTo(0, -6.5);
-      ctx.bezierCurveTo(1.5, -3.5, 4.5, -0.5, 4.5, 2.5);
-      ctx.arc(0, 2.5, 4.5, 0, Math.PI, false);
-      ctx.bezierCurveTo(-4.5, -0.5, -1.5, -3.5, 0, -6.5);
-      ctx.closePath();
-      ctx.fillStyle = '#8fdcff';
-      ctx.strokeStyle = '#1f4f9a';
-      ctx.lineWidth = 1.5;
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(-1.6, 1.6, 1.2, 0, Math.PI * 2);
-      ctx.fill();
-      // Red slash: gun flooded
-      ctx.strokeStyle = '#ff3b3b';
-      ctx.lineWidth = 2;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-6, 8);
-      ctx.lineTo(6, -7);
-      ctx.stroke();
+      if (dImg) {
+        ctx.drawImage(dImg, -11, -11, 22, 22);
+      } else {
+        // Water drop icon (~9x13)
+        ctx.beginPath();
+        ctx.moveTo(0, -6.5);
+        ctx.bezierCurveTo(1.5, -3.5, 4.5, -0.5, 4.5, 2.5);
+        ctx.arc(0, 2.5, 4.5, 0, Math.PI, false);
+        ctx.bezierCurveTo(-4.5, -0.5, -1.5, -3.5, 0, -6.5);
+        ctx.closePath();
+        ctx.fillStyle = '#8fdcff';
+        ctx.strokeStyle = '#1f4f9a';
+        ctx.lineWidth = 1.5;
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(-1.6, 1.6, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+        // Red slash: gun flooded
+        ctx.strokeStyle = '#ff3b3b';
+        ctx.lineWidth = 2;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-6, 8);
+        ctx.lineTo(6, -7);
+        ctx.stroke();
+      }
       ctx.restore();
     }
   },

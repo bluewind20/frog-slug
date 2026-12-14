@@ -306,18 +306,32 @@ const valleyMechanic = {
       ctx.fillStyle = mistGrad;
       ctx.fillRect(0, GROUND_Y - 46, VIEW_WIDTH, VIEW_HEIGHT - GROUND_Y + 46);
 
-      // Soft feathered radial-gradient updraft clouds along bottom canyon chasm (zero sharp geometric ovals!)
-      for (let i = 0; i < 8; i++) {
-        const cx = ((i * 155 - (game.time * 38 + game.camX * 0.35)) % (VIEW_WIDTH + 220) + (VIEW_WIDTH + 220)) % (VIEW_WIDTH + 220) - 110;
-        const cy = GROUND_Y + 26 + Math.sin(game.time * 2.0 + i) * 7;
-        const cg = ctx.createRadialGradient(cx, cy, 12, cx, cy, 118);
-        cg.addColorStop(0, 'rgba(245, 250, 255, 0.72)');
-        cg.addColorStop(0.55, 'rgba(225, 240, 252, 0.32)');
-        cg.addColorStop(1, 'rgba(210, 232, 248, 0)');
-        ctx.fillStyle = cg;
-        ctx.beginPath();
-        ctx.arc(cx, cy, 118, 0, Math.PI * 2);
-        ctx.fill();
+      // Canyon updraft clouds along bottom chasm (use vfx3_cloud_0..2 sprites when loaded; fallback to soft radial mist)
+      const cImgs = [0, 1, 2].map((k) => game.assets?.images?.[`vfx3_cloud_${k}`]).filter(Boolean);
+      if (cImgs.length > 0) {
+        ctx.globalAlpha = 0.85;
+        for (let i = 0; i < 8; i++) {
+          const cx = ((i * 155 - (game.time * 38 + game.camX * 0.35)) % (VIEW_WIDTH + 220) + (VIEW_WIDTH + 220)) % (VIEW_WIDTH + 220) - 110;
+          const cy = GROUND_Y + 18 + Math.sin(game.time * 2.0 + i) * 7;
+          const ci = cImgs[i % cImgs.length];
+          const cw = 210 + (i % 3) * 24;
+          const ch = cw * (ci.height / ci.width);
+          ctx.drawImage(ci, cx - cw / 2, cy - ch * 0.55, cw, ch);
+        }
+        ctx.globalAlpha = 1;
+      } else {
+        for (let i = 0; i < 8; i++) {
+          const cx = ((i * 155 - (game.time * 38 + game.camX * 0.35)) % (VIEW_WIDTH + 220) + (VIEW_WIDTH + 220)) % (VIEW_WIDTH + 220) - 110;
+          const cy = GROUND_Y + 26 + Math.sin(game.time * 2.0 + i) * 7;
+          const cg = ctx.createRadialGradient(cx, cy, 12, cx, cy, 118);
+          cg.addColorStop(0, 'rgba(245, 250, 255, 0.72)');
+          cg.addColorStop(0.55, 'rgba(225, 240, 252, 0.32)');
+          cg.addColorStop(1, 'rgba(210, 232, 248, 0)');
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 118, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       // Subtle rising wind streaks signaling low-gravity canyon updraft
@@ -416,7 +430,7 @@ const valleyMechanic = {
 
     // Stampede warning banner / indicator on right edge
     if (m.stampedeState === 'warning') {
-      renderStampedeWarningVfx(ctx, game.time || 0, m.stampedeWarnTimer);
+      renderStampedeWarningVfx(ctx, game.time || 0, m.stampedeWarnTimer, game.assets?.images);
     }
 
     // Active stampeding goat herd

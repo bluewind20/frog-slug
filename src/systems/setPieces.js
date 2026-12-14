@@ -292,16 +292,41 @@ function stepChunks(sp, dt) {
 }
 
 function drawChunks(ctx, sp, camX, cols) {
+  const skin = sp.skin;
+  const dKeys = skin === 'hull' ? ['m9_debris_ocean_0', 'm9_debris_ocean_1']
+    : skin === 'coral' ? ['m9_debris_deepsea_0', 'm9_debris_deepsea_1']
+    : ['m9_debris_valley_0', 'm9_debris_valley_1', 'fxFXDEBRIS_01', 'fxFXDEBRIS_02'];
+  const dImgs = dKeys.map((k) => spr(k)).filter(Boolean);
   for (const c of sp.chunks || []) {
     ctx.save();
     ctx.translate(Math.round(c.x - camX), Math.round(c.y));
     ctx.rotate(c.rot);
-    ctx.fillStyle = cols[c.k % cols.length];
-    ctx.fillRect(-c.s * 0.6, -c.s * 0.4, c.s * 1.2, c.s * 0.8);
-    ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1;
-    ctx.strokeRect(-c.s * 0.6, -c.s * 0.4, c.s * 1.2, c.s * 0.8);
+    if (dImgs.length > 0) {
+      const di = dImgs[c.k % dImgs.length];
+      const sz = Math.max(14, c.s * 1.45);
+      ctx.drawImage(di, -sz / 2, -sz / 2, sz, sz);
+    } else {
+      ctx.fillStyle = cols[c.k % cols.length];
+      ctx.fillRect(-c.s * 0.6, -c.s * 0.4, c.s * 1.2, c.s * 0.8);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1;
+      ctx.strokeRect(-c.s * 0.6, -c.s * 0.4, c.s * 1.2, c.s * 0.8);
+    }
     ctx.restore();
   }
+}
+
+function drawBurnFlame(ctx, x, y, w, h, t, phase = 0) {
+  const idx = Math.floor(t * 12 + phase) % 4;
+  const fImg = spr(`vfx3_fusion_${idx}`) || spr(`fxFXS_0${idx + 1}`);
+  if (fImg) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.88;
+    ctx.drawImage(fImg, x - w / 2, y - h, w, h);
+    ctx.restore();
+    return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------- wall_burst
@@ -565,8 +590,11 @@ function drawShip(ctx, burning, skin) {
   if (shImg) {
     drawSpr(ctx, shImg, -115, 42, 230);
     if (burning) {
-      ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(40, -60); ctx.lineTo(70, -110); ctx.lineTo(80, -50); ctx.fill();
-      ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(50, -56); ctx.lineTo(68, -90); ctx.lineTo(72, -54); ctx.fill();
+      const t = performance.now() / 1000;
+      if (!drawBurnFlame(ctx, 64, -46, 56, 68, t, 0)) {
+        ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(40, -60); ctx.lineTo(70, -110); ctx.lineTo(80, -50); ctx.fill();
+        ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(50, -56); ctx.lineTo(68, -90); ctx.lineTo(72, -54); ctx.fill();
+      }
     }
     return;
   }
@@ -615,8 +643,10 @@ function drawWreck(ctx, sp, camX) {
     drawSpr(ctx, wImg, -110, 0, 220);
     for (let i = 0; i < 3; i++) {
       const fx = -50 + i * 45, fl = 14 + Math.sin(t * 12 + i * 2) * 6;
-      ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(fx - 9, -70); ctx.lineTo(fx, -70 - fl - 10); ctx.lineTo(fx + 9, -70); ctx.fill();
-      ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(fx - 4, -70); ctx.lineTo(fx, -70 - fl); ctx.lineTo(fx + 4, -70); ctx.fill();
+      if (!drawBurnFlame(ctx, fx, -64, 34, 28 + fl, t, i * 1.7)) {
+        ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(fx - 9, -70); ctx.lineTo(fx, -70 - fl - 10); ctx.lineTo(fx + 9, -70); ctx.fill();
+        ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(fx - 4, -70); ctx.lineTo(fx, -70 - fl); ctx.lineTo(fx + 4, -70); ctx.fill();
+      }
     }
     ctx.restore();
     return;
@@ -776,27 +806,38 @@ export function drawParaSkin(ctx, skin, sx, y, t) {
     return true;
   }
   if (skin === 'jetpack') {
+    const jpImg = spr('art3_para_jetpack');
     ctx.save();
-    ctx.fillStyle = '#b8482e'; ctx.fillRect(sx - 20, y - 66, 12, 34); ctx.fillRect(sx + 8, y - 66, 12, 34);
-    ctx.fillStyle = '#e8c23a'; ctx.fillRect(sx - 20, y - 54, 12, 4); ctx.fillRect(sx + 8, y - 54, 12, 4);
-    ctx.fillStyle = '#2d2d28'; ctx.fillRect(sx - 22, y - 34, 16, 5); ctx.fillRect(sx + 6, y - 34, 16, 5);
-    const fl = 16 + Math.sin(t * 40) * 5;
-    for (const fx of [sx - 14, sx + 14]) {
-      ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(fx - 6, y - 30); ctx.lineTo(fx, y - 30 + fl + 8); ctx.lineTo(fx + 6, y - 30); ctx.fill();
-      ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(fx - 3, y - 30); ctx.lineTo(fx, y - 30 + fl); ctx.lineTo(fx + 3, y - 30); ctx.fill();
+    if (jpImg) {
+      const bob = Math.sin(t * 24) * 2;
+      drawSprBox(ctx, jpImg, sx - 32, y - 16 + bob, 64, 64);
+    } else {
+      ctx.fillStyle = '#b8482e'; ctx.fillRect(sx - 20, y - 66, 12, 34); ctx.fillRect(sx + 8, y - 66, 12, 34);
+      ctx.fillStyle = '#e8c23a'; ctx.fillRect(sx - 20, y - 54, 12, 4); ctx.fillRect(sx + 8, y - 54, 12, 4);
+      ctx.fillStyle = '#2d2d28'; ctx.fillRect(sx - 22, y - 34, 16, 5); ctx.fillRect(sx + 6, y - 34, 16, 5);
+      const fl = 16 + Math.sin(t * 40) * 5;
+      for (const fx of [sx - 14, sx + 14]) {
+        ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(fx - 6, y - 30); ctx.lineTo(fx, y - 30 + fl + 8); ctx.lineTo(fx + 6, y - 30); ctx.fill();
+        ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(fx - 3, y - 30); ctx.lineTo(fx, y - 30 + fl); ctx.lineTo(fx + 3, y - 30); ctx.fill();
+      }
     }
     ctx.restore();
     return true;
   }
   if (skin === 'bubble') {
+    const bbImg = spr('art3_para_bubble');
     ctx.save();
     ctx.strokeStyle = '#8b7a42'; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(sx, y - 140); ctx.lineTo(sx, y - 124); ctx.stroke();
-    ctx.fillStyle = 'rgba(160,220,240,0.22)'; ctx.beginPath(); ctx.arc(sx, y - 50, 44, Math.PI, 0); ctx.lineTo(sx + 44, y - 4); ctx.lineTo(sx - 44, y - 4); ctx.fill();
-    ctx.fillStyle = '#b08d3a'; ctx.beginPath(); ctx.arc(sx, y - 50, 46, Math.PI, 0); ctx.arc(sx, y - 50, 38, 0, Math.PI, true); ctx.fill();
-    ctx.fillStyle = '#8b6e2a'; ctx.fillRect(sx - 14, y - 128, 28, 8);
-    ctx.fillStyle = '#d8c58a'; for (const a of [-1.2, -0.6, 0, 0.6, 1.2]) ctx.fillRect(sx + Math.sin(a) * 42 - 2, y - 50 - Math.cos(a) * 42 - 2, 4, 4);
-    goatHorns(ctx, sx, y - 120, 0.7, '#f2ead0');
+    ctx.beginPath(); ctx.moveTo(sx, y - 140); ctx.lineTo(sx, y - 116); ctx.stroke();
+    if (bbImg) {
+      drawSprBox(ctx, bbImg, sx - 48, y + 2, 96, 118);
+    } else {
+      ctx.fillStyle = 'rgba(160,220,240,0.22)'; ctx.beginPath(); ctx.arc(sx, y - 50, 44, Math.PI, 0); ctx.lineTo(sx + 44, y - 4); ctx.lineTo(sx - 44, y - 4); ctx.fill();
+      ctx.fillStyle = '#b08d3a'; ctx.beginPath(); ctx.arc(sx, y - 50, 46, Math.PI, 0); ctx.arc(sx, y - 50, 38, 0, Math.PI, true); ctx.fill();
+      ctx.fillStyle = '#8b6e2a'; ctx.fillRect(sx - 14, y - 128, 28, 8);
+      ctx.fillStyle = '#d8c58a'; for (const a of [-1.2, -0.6, 0, 0.6, 1.2]) ctx.fillRect(sx + Math.sin(a) * 42 - 2, y - 50 - Math.cos(a) * 42 - 2, 4, 4);
+      goatHorns(ctx, sx, y - 120, 0.7, '#f2ead0');
+    }
     ctx.fillStyle = 'rgba(220,245,255,0.75)';
     for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(sx - 30 + i * 20 + Math.sin(t * 3 + i) * 3, y - 30 - ((t * 40 + i * 23) % 80), 2 + (i % 2), 0, Math.PI * 2); ctx.fill(); }
     ctx.restore();
@@ -856,8 +897,11 @@ function drawUfo(ctx, burning) {
   if (uImg) {
     drawSpr(ctx, uImg, -108, 32, 216);
     if (burning) {
-      ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(30, -10); ctx.lineTo(62, -64); ctx.lineTo(76, -6); ctx.fill();
-      ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(42, -8); ctx.lineTo(60, -42); ctx.lineTo(68, -8); ctx.fill();
+      const t = performance.now() / 1000;
+      if (!drawBurnFlame(ctx, 56, -4, 52, 60, t, 1)) {
+        ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(30, -10); ctx.lineTo(62, -64); ctx.lineTo(76, -6); ctx.fill();
+        ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(42, -8); ctx.lineTo(60, -42); ctx.lineTo(68, -8); ctx.fill();
+      }
     }
     return;
   }
@@ -880,8 +924,10 @@ function drawUfoWreck(ctx, t) {
     drawSprBox(ctx, wImg, -150, 4, 250, 80);
     for (let i = 0; i < 3; i++) {
       const fx = -40 + i * 45, fl = 14 + Math.sin(t * 12 + i * 2) * 6;
-      ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(fx - 9, -70); ctx.lineTo(fx, -70 - fl - 10); ctx.lineTo(fx + 9, -70); ctx.fill();
-      ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(fx - 4, -70); ctx.lineTo(fx, -70 - fl); ctx.lineTo(fx + 4, -70); ctx.fill();
+      if (!drawBurnFlame(ctx, fx, -64, 34, 28 + fl, t, i * 1.9)) {
+        ctx.fillStyle = '#ff8a2e'; ctx.beginPath(); ctx.moveTo(fx - 9, -70); ctx.lineTo(fx, -70 - fl - 10); ctx.lineTo(fx + 9, -70); ctx.fill();
+        ctx.fillStyle = '#ffe36b'; ctx.beginPath(); ctx.moveTo(fx - 4, -70); ctx.lineTo(fx, -70 - fl); ctx.lineTo(fx + 4, -70); ctx.fill();
+      }
     }
     return;
   }

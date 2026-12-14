@@ -358,8 +358,13 @@ const oceanMechanic = {
         ctx.strokeRect(x1, GROUND_Y - 4, w, 14);
       }
 
-      // Armored yellow-black hazard bow/stern bulkhead bumpers at sea gaps
+      // Armored yellow-black hazard bow/stern bulkhead bumpers at sea gaps (W6-ART3 sprite with fallback)
+      const bumperImg = game.assets?.images?.art3_hull_bumper;
       const drawBulkheadBumper = (bx) => {
+        if (bumperImg) {
+          ctx.drawImage(bumperImg, bx - 2, GROUND_Y - 10, 18, 34);
+          return;
+        }
         ctx.fillStyle = '#e0a526';
         ctx.fillRect(bx, GROUND_Y - 6, 14, 24);
         ctx.fillStyle = '#171c24';
@@ -450,62 +455,73 @@ const oceanMechanic = {
   },
 };
 
-// W6-M6 S7: underwater backdrop for the keel route: gradient water, light rays, hull silhouette on top, seabed.
+// W6-M6 S7 / W6-ART3: underwater backdrop for the keel route (bgS5KeelFar + fallback).
 function _renderKeelWater(game, ctx, forkX, mergeX) {
   const x1 = Math.max(0, Math.floor(forkX - game.camX));
   const x2 = Math.min(VIEW_WIDTH, Math.ceil(mergeX - game.camX));
   if (x2 <= x1) return;
   const w = x2 - x1;
   const t = game.time || 0;
+  const keelBg = game.assets?.images?.bgS5KeelFar;
   ctx.save();
   ctx.beginPath();
   ctx.rect(x1, 0, w, VIEW_HEIGHT);
   ctx.clip();
-  const g = ctx.createLinearGradient(0, 0, 0, VIEW_HEIGHT);
-  g.addColorStop(0, '#0e5a86');
-  g.addColorStop(0.55, '#08334f');
-  g.addColorStop(1, '#041a2c');
-  ctx.fillStyle = g;
-  ctx.fillRect(x1, 0, w, VIEW_HEIGHT);
-  // light rays from the surface
-  ctx.globalCompositeOperation = 'lighter';
-  for (let k = 0; k < 7; k++) {
-    const rx = ((k * 190 - game.camX * 0.4) % (VIEW_WIDTH + 200) + VIEW_WIDTH + 200) % (VIEW_WIDTH + 200) - 100;
-    const a = 0.05 + 0.03 * Math.sin(t * 1.3 + k);
-    ctx.fillStyle = `rgba(150, 230, 255, ${a})`;
+  if (keelBg) {
+    const prog = Math.max(0, Math.min(1, ((game.camX || 0) - forkX + 200) / Math.max(400, mergeX - forkX)));
+    renderPanoramicBackdrop(ctx, keelBg, prog, { overscanX: 1.24, overscanY: 1.04, bobY: Math.sin(t * 1.4) * 3 });
+  } else {
+    const g = ctx.createLinearGradient(0, 0, 0, VIEW_HEIGHT);
+    g.addColorStop(0, '#0e5a86');
+    g.addColorStop(0.55, '#08334f');
+    g.addColorStop(1, '#041a2c');
+    ctx.fillStyle = g;
+    ctx.fillRect(x1, 0, w, VIEW_HEIGHT);
+    // light rays from the surface
+    ctx.globalCompositeOperation = 'lighter';
+    for (let k = 0; k < 7; k++) {
+      const rx = ((k * 190 - game.camX * 0.4) % (VIEW_WIDTH + 200) + VIEW_WIDTH + 200) % (VIEW_WIDTH + 200) - 100;
+      const a = 0.05 + 0.03 * Math.sin(t * 1.3 + k);
+      ctx.fillStyle = `rgba(150, 230, 255, ${a})`;
+      ctx.beginPath();
+      ctx.moveTo(rx, 0);
+      ctx.lineTo(rx + 46, 0);
+      ctx.lineTo(rx + 150, GROUND_Y);
+      ctx.lineTo(rx + 70, GROUND_Y);
+      ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    // ship hull silhouette across the top (keel ribs + rivets)
+    ctx.fillStyle = '#10171f';
     ctx.beginPath();
-    ctx.moveTo(rx, 0);
-    ctx.lineTo(rx + 46, 0);
-    ctx.lineTo(rx + 150, GROUND_Y);
-    ctx.lineTo(rx + 70, GROUND_Y);
+    ctx.moveTo(x1, 0);
+    ctx.lineTo(x2, 0);
+    for (let sx = x2; sx >= x1; sx -= 24) {
+      const wx = sx + game.camX;
+      ctx.lineTo(sx, 58 + Math.sin(wx * 0.011) * 7 + 5);
+    }
+    ctx.closePath();
     ctx.fill();
-  }
-  ctx.globalCompositeOperation = 'source-over';
-  // ship hull silhouette across the top (keel ribs + rivets), hatch at x 4560
-  ctx.fillStyle = '#10171f';
-  ctx.beginPath();
-  ctx.moveTo(x1, 0);
-  ctx.lineTo(x2, 0);
-  for (let sx = x2; sx >= x1; sx -= 24) {
-    const wx = sx + game.camX;
-    ctx.lineTo(sx, 58 + Math.sin(wx * 0.011) * 7 + 5);
-  }
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = '#243241';
-  ctx.lineWidth = 6;
-  for (let wx = Math.floor((game.camX + x1) / 120) * 120; wx < game.camX + x2 + 120; wx += 120) {
-    const sx = wx - game.camX;
-    ctx.beginPath();
-    ctx.moveTo(sx, 0);
-    ctx.lineTo(sx + 8, 62 + Math.sin(wx * 0.011) * 7);
-    ctx.stroke();
+    ctx.strokeStyle = '#243241';
+    ctx.lineWidth = 6;
+    for (let wx = Math.floor((game.camX + x1) / 120) * 120; wx < game.camX + x2 + 120; wx += 120) {
+      const sx = wx - game.camX;
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx + 8, 62 + Math.sin(wx * 0.011) * 7);
+      ctx.stroke();
+    }
+    // seabed
+    ctx.fillStyle = '#16384a';
+    ctx.fillRect(x1, GROUND_Y, w, VIEW_HEIGHT - GROUND_Y);
+    ctx.fillStyle = '#1f5168';
+    ctx.fillRect(x1, GROUND_Y, w, 5);
   }
   const hx = 4560 - game.camX;
   if (hx > -60 && hx < VIEW_WIDTH + 60) {
     ctx.fillStyle = 'rgba(255, 230, 150, 0.85)';
     ctx.fillRect(hx - 28, 48, 56, 12);
-    ctx.fillStyle = 'rgba(255, 230, 150, 0.12)';
+    ctx.fillStyle = 'rgba(255, 230, 150, 0.14)';
     ctx.beginPath();
     ctx.moveTo(hx - 28, 60);
     ctx.lineTo(hx + 28, 60);
@@ -513,11 +529,6 @@ function _renderKeelWater(game, ctx, forkX, mergeX) {
     ctx.lineTo(hx - 70, GROUND_Y);
     ctx.fill();
   }
-  // seabed
-  ctx.fillStyle = '#16384a';
-  ctx.fillRect(x1, GROUND_Y, w, VIEW_HEIGHT - GROUND_Y);
-  ctx.fillStyle = '#1f5168';
-  ctx.fillRect(x1, GROUND_Y, w, 5);
   ctx.restore();
 }
 

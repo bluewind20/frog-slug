@@ -626,15 +626,22 @@ export function renderVillage(ctx, game) {
         ctx.drawImage(eatImg, endX - ew / 2, GROUND_Y - eh + 4, ew, eh);
       }
       ctx.save();
-      ctx.fillStyle = '#ffd84d';
-      ctx.beginPath();
-      ctx.moveTo(endX - 10, GROUND_Y - 80);
-      ctx.lineTo(endX - 6, GROUND_Y - 92);
-      ctx.lineTo(endX, GROUND_Y - 84);
-      ctx.lineTo(endX + 6, GROUND_Y - 92);
-      ctx.lineTo(endX + 10, GROUND_Y - 80);
-      ctx.closePath();
-      ctx.fill();
+      const crownImg = game.assets?.images?.art2_cosmetic_crown;
+      if (crownImg) {
+        const ch = 22;
+        const cw = (crownImg.width / crownImg.height) * ch;
+        ctx.drawImage(crownImg, endX - cw / 2, GROUND_Y - 98, cw, ch);
+      } else {
+        ctx.fillStyle = '#ffd84d';
+        ctx.beginPath();
+        ctx.moveTo(endX - 10, GROUND_Y - 80);
+        ctx.lineTo(endX - 6, GROUND_Y - 92);
+        ctx.lineTo(endX, GROUND_Y - 84);
+        ctx.lineTo(endX + 6, GROUND_Y - 92);
+        ctx.lineTo(endX + 10, GROUND_Y - 80);
+        ctx.closePath();
+        ctx.fill();
+      }
 
       const msg = '欣欣：咩~悦悦摘的嫩草最香，以后一起走！';
       ctx.font = '700 12px "Microsoft YaHei", sans-serif';
@@ -1057,6 +1064,28 @@ const HAT_SPRITES = {
   beret: { key: 'art2_cosmetic_beanie', size: 40, bottom: 48, baseY: 17 },
 };
 
+const _bandanaTintCache = Object.create(null);
+function _getBandanaSprite(img, cDef) {
+  if (!img || !img.complete || !img.naturalWidth) return null;
+  if (cDef.id === 'red') return img;
+  if (_bandanaTintCache[cDef.id]) return _bandanaTintCache[cDef.id];
+  if (typeof document === 'undefined') return img;
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = cDef.hex;
+  g.globalAlpha = 0.72;
+  g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'multiply';
+  g.globalAlpha = 0.45;
+  g.drawImage(img, 0, 0);
+  _bandanaTintCache[cDef.id] = c;
+  return c;
+}
+
 // images 可选：game.assets.images；缺图时走下方原代码画兜底
 export function renderFrogCosmetics(ctx, save, headX, headY, images) {
   const cos = save?.village?.cosmetics;
@@ -1065,28 +1094,35 @@ export function renderFrogCosmetics(ctx, save, headX, headY, images) {
   if (cos.bandana) {
     const cDef = BANDANA_COLORS.find((b) => b.id === cos.bandana);
     if (cDef) {
-      ctx.save();
-      ctx.strokeStyle = '#1a100c';
-      ctx.lineWidth = 2;
-      ctx.fillStyle = cDef.hex;
-      // Fluttering tied tails behind head
-      ctx.beginPath();
-      ctx.moveTo(headX - 16, headY + 15);
-      ctx.lineTo(headX - 31, headY + 10);
-      ctx.lineTo(headX - 27, headY + 17);
-      ctx.lineTo(headX - 32, headY + 23);
-      ctx.lineTo(headX - 16, headY + 20);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Main brow strap with highlight
-      ctx.beginPath();
-      ctx.roundRect(headX - 18, headY + 13, 35, 7, 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.fillRect(headX - 15, headY + 14.5, 28, 2);
-      ctx.restore();
+      const bImg = _getBandanaSprite(images?.art3_cosmetic_bandana, cDef);
+      if (bImg) {
+        ctx.save();
+        ctx.drawImage(bImg, headX - 30, headY + 4, 52, 34);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.strokeStyle = '#1a100c';
+        ctx.lineWidth = 2;
+        ctx.fillStyle = cDef.hex;
+        // Fluttering tied tails behind head
+        ctx.beginPath();
+        ctx.moveTo(headX - 16, headY + 15);
+        ctx.lineTo(headX - 31, headY + 10);
+        ctx.lineTo(headX - 27, headY + 17);
+        ctx.lineTo(headX - 32, headY + 23);
+        ctx.lineTo(headX - 16, headY + 20);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Main brow strap with highlight
+        ctx.beginPath();
+        ctx.roundRect(headX - 18, headY + 13, 35, 7, 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.fillRect(headX - 15, headY + 14.5, 28, 2);
+        ctx.restore();
+      }
     }
   }
 

@@ -322,6 +322,7 @@ const PLATFORM_SPRITE_MAP = {
   sandstone: { deck: 'platStoneDeck', strut: 'platStoneStrut', deckH: 28, strutW: 22, hover: false },
   jade: { deck: 'platStoneDeck', strut: 'platStoneStrut', deckH: 28, strutW: 22, hover: false },
   crystal: { deck: 'platCrystalDeck', strut: 'platWoodStrut', deckH: 30, strutW: 20, hover: false },
+  ice: { deck: 'art3_plat_ice_deck', strut: 'art3_plat_ice_strut', deckH: 28, strutW: 22, hover: false },
   steel: { deck: 'platSteelDeck', strut: 'platSteelStrut', deckH: 30, strutW: 22, hover: false },
   coral: { deck: 'platCrystalDeck', strut: 'platStoneStrut', deckH: 28, strutW: 20, hover: false },
   skydeck: { deck: 'platSteelDeck', strut: 'platSteelStrut', deckH: 28, strutW: 20, hover: false },
@@ -459,7 +460,29 @@ function _renderStageHazards(game, ctx) {
     if (h.kind === 'quicksand') {
       const sx = h.x - game.camX;
       if (sx + h.w < -40 || sx > VIEW_WIDTH + 40) continue;
-      renderQuicksandVfx(ctx, sx, h.w, GROUND_Y, game.time || 0);
+      renderQuicksandVfx(ctx, sx, h.w, GROUND_Y, game.time || 0, game.assets?.images);
+    } else if (h.kind === 'thorn') {
+      const sx = h.x - game.camX;
+      const tw = h.w || 60;
+      if (sx + tw < -40 || sx > VIEW_WIDTH + 40) continue;
+      const tImg = game.assets?.images?.art3_cave_thorn;
+      ctx.save();
+      if (tImg) {
+        ctx.drawImage(tImg, sx - 4, h.y - 6, tw + 8, 56);
+      } else {
+        ctx.fillStyle = '#4a236b';
+        ctx.strokeStyle = '#180a26';
+        ctx.lineWidth = 2;
+        for (let tx = sx; tx < sx + tw; tx += 15) {
+          ctx.beginPath();
+          ctx.moveTo(tx, h.y);
+          ctx.lineTo(tx + 7.5, h.y + 38);
+          ctx.lineTo(tx + 15, h.y);
+          ctx.closePath();
+          ctx.fill(); ctx.stroke();
+        }
+      }
+      ctx.restore();
     } else if (h.kind === 'geyser') {
       const sx = h.x - game.camX;
       if (sx + h.w < -50 || sx > VIEW_WIDTH + 50) continue;
@@ -525,7 +548,7 @@ function _renderStageHazards(game, ctx) {
     } else if (h.kind === 'laser_gate') {
       const sx = h.x - game.camX;
       if (sx < -60 || sx > VIEW_WIDTH + 60) continue;
-      renderLaserGateVfx(ctx, h, sx, game.time || 0);
+      renderLaserGateVfx(ctx, h, sx, game.time || 0, game.assets?.images);
     }
   }
 }
@@ -566,51 +589,58 @@ function _renderProps(game, ctx) {
     if (prop.kind !== 'keel_charge' && prop.kind !== 'engine_core') _drawGroundShadow(ctx, sx, prop.y, 26);
 
     if (prop.kind === 'engine_core') {
-      // W6-M6 S8: glowing airship engine core in a steel cradle (hp bar via flicker when damaged)
+      // W6-M6 S8 / W6-ART3: glowing airship engine core in a steel cradle
       const t = game.time || 0;
       const by = prop.y;
+      const ecKey = Math.floor(t * 6 + prop.x * 0.01) % 2 === 0 ? 'art3_engine_core_0' : 'art3_engine_core_1';
+      const ecImg = prop.flash > 0 ? game.assets?.flash?.[ecKey] : game.assets?.images?.[ecKey];
       ctx.save();
       ctx.translate(sx, 0);
-      if (prop.flash > 0) ctx.filter = 'brightness(1.8)';
-      ctx.fillStyle = '#2a323c';
-      ctx.strokeStyle = '#11161c';
-      ctx.lineWidth = 3;
-      ctx.fillRect(-34, by - 14, 68, 14);
-      ctx.strokeRect(-34, by - 14, 68, 14);
-      ctx.fillRect(-26, by - 24, 52, 10);
-      ctx.strokeRect(-26, by - 24, 52, 10);
-      const pulse = 0.65 + 0.35 * Math.sin(t * 6 + prop.x);
-      const dmgK = 1 - Math.max(0, prop.hp) / 14;
-      const grad = ctx.createRadialGradient(0, by - 62, 4, 0, by - 62, 40);
-      grad.addColorStop(0, `rgba(255,250,200,${0.9})`);
-      grad.addColorStop(0.45, `rgba(255,${Math.round(150 - dmgK * 90)},60,${0.55 + pulse * 0.35})`);
-      grad.addColorStop(1, 'rgba(255,90,30,0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(0, by - 62, 40, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#56606c';
-      ctx.beginPath();
-      ctx.arc(0, by - 62, 24, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = `rgba(255,${Math.round(210 - dmgK * 120)},90,${0.7 + pulse * 0.3})`;
-      ctx.beginPath();
-      ctx.arc(0, by - 62, 14, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#11161c';
-      ctx.lineWidth = 3;
-      for (let k = 0; k < 4; k++) {
-        const a = t * 1.5 + (k * Math.PI) / 2;
+      if (ecImg) {
+        ctx.drawImage(ecImg, -44, by - 96, 88, 96);
+      } else {
+        if (prop.flash > 0) ctx.filter = 'brightness(1.8)';
+        ctx.fillStyle = '#2a323c';
+        ctx.strokeStyle = '#11161c';
+        ctx.lineWidth = 3;
+        ctx.fillRect(-34, by - 14, 68, 14);
+        ctx.strokeRect(-34, by - 14, 68, 14);
+        ctx.fillRect(-26, by - 24, 52, 10);
+        ctx.strokeRect(-26, by - 24, 52, 10);
+        const pulse = 0.65 + 0.35 * Math.sin(t * 6 + prop.x);
+        const dmgK = 1 - Math.max(0, prop.hp) / 14;
+        const grad = ctx.createRadialGradient(0, by - 62, 4, 0, by - 62, 40);
+        grad.addColorStop(0, `rgba(255,250,200,${0.9})`);
+        grad.addColorStop(0.45, `rgba(255,${Math.round(150 - dmgK * 90)},60,${0.55 + pulse * 0.35})`);
+        grad.addColorStop(1, 'rgba(255,90,30,0)');
+        ctx.fillStyle = grad;
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * 14, by - 62 + Math.sin(a) * 14);
-        ctx.lineTo(Math.cos(a) * 24, by - 62 + Math.sin(a) * 24);
+        ctx.arc(0, by - 62, 40, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#56606c';
+        ctx.beginPath();
+        ctx.arc(0, by - 62, 24, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
+        ctx.fillStyle = `rgba(255,${Math.round(210 - dmgK * 120)},90,${0.7 + pulse * 0.3})`;
+        ctx.beginPath();
+        ctx.arc(0, by - 62, 14, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#11161c';
+        ctx.lineWidth = 3;
+        for (let k = 0; k < 4; k++) {
+          const a = t * 1.5 + (k * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 14, by - 62 + Math.sin(a) * 14);
+          ctx.lineTo(Math.cos(a) * 24, by - 62 + Math.sin(a) * 24);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     } else if (prop.kind === 'keel_charge') {
-      // W6-M6 S7: spiked depth charge hanging from the hull on a chain
+      // W6-M6 S7 / W6-ART3: spiked depth charge hanging from the hull on a chain
       const cy = prop.y - 20;
+      const kcImg = prop.flash > 0 ? game.assets?.flash?.art3_keel_charge : game.assets?.images?.art3_keel_charge;
       ctx.save();
       ctx.strokeStyle = '#3a4654';
       ctx.lineWidth = 3;
@@ -619,27 +649,51 @@ function _renderProps(game, ctx) {
       ctx.lineTo(sx, cy - 18);
       ctx.stroke();
       ctx.translate(sx, cy + Math.sin((game.time || 0) * 2 + prop.x) * 2);
-      if (prop.flash > 0) ctx.filter = 'brightness(1.8)';
-      ctx.fillStyle = '#4b5663';
-      ctx.strokeStyle = '#1b222b';
-      ctx.lineWidth = 3;
-      for (let k = 0; k < 8; k++) {
-        const a = (k / 8) * Math.PI * 2;
+      if (kcImg) {
+        ctx.drawImage(kcImg, -28, -28, 56, 56);
+      } else {
+        if (prop.flash > 0) ctx.filter = 'brightness(1.8)';
+        ctx.fillStyle = '#4b5663';
+        ctx.strokeStyle = '#1b222b';
+        ctx.lineWidth = 3;
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 16, Math.sin(a) * 16);
+          ctx.lineTo(Math.cos(a) * 25, Math.sin(a) * 25);
+          ctx.stroke();
+        }
         ctx.beginPath();
-        ctx.moveTo(Math.cos(a) * 16, Math.sin(a) * 16);
-        ctx.lineTo(Math.cos(a) * 25, Math.sin(a) * 25);
+        ctx.arc(0, 0, 18, 0, Math.PI * 2);
+        ctx.fill();
         ctx.stroke();
+        const blink = Math.sin((game.time || 0) * 7 + prop.x) > 0;
+        ctx.fillStyle = blink ? '#ff4d3a' : '#7a2a24';
+        ctx.beginPath();
+        ctx.arc(0, -2, 5, 0, Math.PI * 2);
+        ctx.fill();
       }
-      ctx.beginPath();
-      ctx.arc(0, 0, 18, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      const blink = Math.sin((game.time || 0) * 7 + prop.x) > 0;
-      ctx.fillStyle = blink ? '#ff4d3a' : '#7a2a24';
-      ctx.beginPath();
-      ctx.arc(0, -2, 5, 0, Math.PI * 2);
-      ctx.fill();
       ctx.restore();
+    } else if (prop.kind === 'bubble_rock') {
+      const brImg = prop.flash > 0 ? game.assets?.flash?.art3_bubble_rock : game.assets?.images?.art3_bubble_rock;
+      if (brImg) {
+        const h = 64;
+        const w = (brImg.width / brImg.height) * h;
+        ctx.drawImage(brImg, sx - w / 2, prop.y - h + 4, w, h);
+      } else {
+        ctx.fillStyle = '#4c7a82';
+        ctx.fillRect(sx - 24, prop.y - 48, 48, 48);
+      }
+    } else if (prop.kind === 'baby_cage') {
+      const bcImg = prop.flash > 0 ? game.assets?.flash?.art3_baby_cage : game.assets?.images?.art3_baby_cage;
+      if (bcImg) {
+        const h = 72;
+        const w = (bcImg.width / bcImg.height) * h;
+        ctx.drawImage(bcImg, sx - w / 2, prop.y - h + 4, w, h);
+      } else {
+        ctx.fillStyle = '#6c5238';
+        ctx.fillRect(sx - 24, prop.y - 56, 48, 56);
+      }
     } else if (prop.kind === 'crate') {
       const img = prop.flash > 0 ? game.assets.flash.crate : game.assets.images.crate;
       if (img) {

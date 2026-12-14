@@ -10,13 +10,13 @@ import { isHardModeUnlocked, getSelectedDifficulty, isHardModeActive } from './s
 
 export const WEAPON_LABELS = {
   P: { name: 'PISTOL', cn: '青蛙步枪', color: '#e6edf5' },
-  H: { name: 'TADPOLE GATLING', cn: '蝌蚪连珠炮', color: '#ffd84d' },
-  S: { name: 'REED SCATTER', cn: '芦苇散弹', color: '#ff8a2b' },
-  R: { name: 'LILY MISSILE', cn: '荷叶飞弹', color: '#ff4b3e' },
-  L: { name: 'FIREFLY BEAM', cn: '萤光束', color: '#5cf2ff' },
-  F: { name: 'CHILI BLAZE', cn: '辣椒喷火', color: '#ff6e2b' },
-  C: { name: 'THUNDER CROAK', cn: '雷鸣电弧', color: '#fff04d' },
-  G: { name: 'GNAT SWARM', cn: '蚊群追踪弹', color: '#d67bff' },
+  H: { name: 'TADPOLE GATLING', cn: '蝌蚪连珠炮', color: '#ffd84d', iconKey: 'iconWH' },
+  S: { name: 'REED SCATTER', cn: '芦苇散弹', color: '#ff8a2b', iconKey: 'iconWS' },
+  R: { name: 'LILY MISSILE', cn: '荷叶飞弹', color: '#ff4b3e', iconKey: 'iconWR' },
+  L: { name: 'FIREFLY BEAM', cn: '萤光束', color: '#5cf2ff', iconKey: 'iconWL' },
+  F: { name: 'CHILI BLAZE', cn: '辣椒喷火', color: '#ff6e2b', iconKey: 'iconWF' },
+  C: { name: 'THUNDER CROAK', cn: '雷鸣电弧', color: '#fff04d', iconKey: 'iconWC' },
+  G: { name: 'GNAT SWARM', cn: '蚊群追踪弹', color: '#d67bff', iconKey: 'iconWG' },
   FS: { name: 'DRAGON BREATH', cn: '龙息霰弹 [融合]', color: '#ff6a1a', iconKey: 'iconFFS' },
   LC: { name: 'PRISM CHAIN', cn: '棱镜链光 [融合]', color: '#5cf2ff', iconKey: 'iconFLC' },
   GR: { name: 'HIVE MISSILE', cn: '蜂巢导弹 [融合]', color: '#ffd24d', iconKey: 'iconFGR' },
@@ -141,10 +141,11 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
   drawOutlinedText(ctx, `HI-SCORE  ${String(highScore).padStart(7, '0')}`, VIEW_WIDTH / 2, 24, '900 14px Consolas, monospace', '#ffd84d', '#000', 4, 'center');
   drawOutlinedText(ctx, '1UP', 24, 24, '900 14px Consolas, monospace', '#7dff6b', '#000', 4, 'left');
 
-  // W4-M5.4: secondary entries demoted to low-saturation capsules (hit rects unchanged, see game.js title click)
+  // W4-M5.4 / W6-ART3: secondary entries with crisp pixel icons (hit rects unchanged, see game.js title click)
   const touch = !!game?.input?.touchMode;
   const T = getTitleRects(touch);
-  const capsule = (x, y, w, h, icon, label, key, col) => {
+  const tImgs = game?.assets?.images;
+  const capsule = (x, y, w, h, icon, label, key, col, iconKey = null) => {
     ctx.save();
     ctx.fillStyle = 'rgba(14, 20, 30, 0.62)';
     ctx.strokeStyle = col;
@@ -156,13 +157,20 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
     ctx.globalAlpha = 0.45;
     ctx.stroke();
     ctx.globalAlpha = 1;
+    const iImg = iconKey && tImgs?.[iconKey];
+    if (iImg) {
+      const sz = Math.min(22, h - 10);
+      ctx.drawImage(iImg, x + 10, y + (h - sz) / 2, sz, sz);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.font = '900 14px "Segoe UI Symbol", "Microsoft YaHei", sans-serif';
+      ctx.fillStyle = col;
+      ctx.fillText(icon, x + 12, y + h / 2 + 5);
+    }
     ctx.textAlign = 'left';
-    ctx.font = '900 14px "Segoe UI Symbol", "Microsoft YaHei", sans-serif';
-    ctx.fillStyle = col;
-    ctx.fillText(icon, x + 12, y + h / 2 + 5);
     ctx.font = '700 12px "Microsoft YaHei", Consolas, sans-serif';
     ctx.fillStyle = '#b4bfcc';
-    ctx.fillText(label, x + 32, y + h / 2 + 4);
+    ctx.fillText(label, x + 34, y + h / 2 + 4);
     if (!touch) { // 触屏没有键盘，快捷键小字隐藏
       ctx.font = '700 10px Consolas, monospace';
       ctx.textAlign = 'right';
@@ -173,13 +181,13 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
   };
 
   const ch = getSelectedCharacter(game);
-  const cap = (r, icon, label, key, col) => capsule(r.x, r.y, r.w, r.h, icon, label, key, col);
-  cap(T.char, '☺', `主角 ${ch.short}`, 'Tab', ch.accent || '#7dff6b');
-  cap(T.village, '⌂', '蛙村基地', 'V', '#9fd77a');
-  cap(T.daily, '☀', '每日', 'F1', '#7fc9d4');
-  cap(T.boss, '☠', 'BOSS连战', 'F2', '#d49a6a');
-  cap(T.endless, '∞', '无尽羊潮', 'F3', '#d4bd6a');
-  cap(T.codex, '❖', '图鉴', 'C', '#b79ad4');
+  const cap = (r, icon, label, key, col, iconKey = null) => capsule(r.x, r.y, r.w, r.h, icon, label, key, col, iconKey);
+  cap(T.char, '☺', `主角 ${ch.short}`, 'Tab', ch.accent || '#7dff6b', 'art3_ui_char');
+  cap(T.village, '⌂', '蛙村基地', 'V', '#9fd77a', 'art3_ui_village');
+  cap(T.daily, '☀', '每日', 'F1', '#7fc9d4', 'art3_ui_daily');
+  cap(T.boss, '☠', 'BOSS连战', 'F2', '#d49a6a', 'art3_ui_boss');
+  cap(T.endless, '∞', '无尽羊潮', 'F3', '#d4bd6a', 'art3_ui_endless');
+  cap(T.codex, '❖', '图鉴', 'C', '#b79ad4', 'art3_ui_codex');
 
   // Stage select header (compact)
   if (!touch) drawOutlinedText(ctx, '选择关卡  ← → / 1-8', VIEW_WIDTH / 2 - 40, 218, '700 12px "Microsoft YaHei", Consolas, sans-serif', 'rgba(255, 234, 122, 0.75)', '#000', 3, 'center');
@@ -195,6 +203,7 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
       !hardUnlocked ? '通关解锁困难' : isHardSel ? '困难' : '普通',
       'H',
       !hardUnlocked ? '#6e7888' : isHardSel ? '#ff6b6b' : '#7fb9d4',
+      !hardUnlocked ? 'art3_ui_lock' : isHardSel ? 'art3_ui_star_on' : 'art3_ui_star_off',
     );
   }
 
@@ -366,9 +375,9 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
   }
 
   // W3-M2: Intro comic shortcut (low-saturation capsule, rect 704..882 x 408..446)
-  cap(T.intro, '✎', '序章故事', 'I', '#c89ac0');
+  cap(T.intro, '✎', '序章故事', 'I', '#c89ac0', 'art3_ui_story');
   // W6-M12: Arcade mode capsule (rect 78..256 x 408..446)
-  cap(T.arcade, '★', '街机模式', 'F4', '#e0a860');
+  cap(T.arcade, '★', '街机模式', 'F4', '#e0a860', 'art3_ui_arcade');
   {
     const top = game?.save?.records?.arcadeBoard?.[0];
     const topText = top ? `TOP ${top.name} ${top.score}` : '暂无纪录';
@@ -404,26 +413,47 @@ function drawHeartRow(ctx, game, player) {
     }
     const beat = low && fill > 0 ? 1 + Math.max(0, Math.sin(t * 7.5)) * 0.12 : 1;
     const r = 8 * beat;
+    const hFull = game?.assets?.images?.art3_ui_heart_full;
+    const hEmpty = game?.assets?.images?.art3_ui_heart_empty;
     ctx.save();
-    heartPath(ctx, cx, cy, r);
-    ctx.fillStyle = '#2a1418';
-    ctx.fill();
-    if (fill > 0) {
-      ctx.save();
+    if (hFull && hEmpty) {
+      const sz = Math.round(18 * beat);
+      const hx = cx - sz / 2;
+      const hy = cy - sz / 2;
+      ctx.drawImage(hEmpty, hx, hy, sz, sz);
+      if (fill > 0) {
+        if (fill >= 0.99) {
+          ctx.drawImage(hFull, hx, hy, sz, sz);
+        } else {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(hx, hy, sz * fill, sz);
+          ctx.clip();
+          ctx.drawImage(hFull, hx, hy, sz, sz);
+          ctx.restore();
+        }
+      }
+    } else {
       heartPath(ctx, cx, cy, r);
-      ctx.clip();
-      ctx.fillStyle = fill >= 1 ? '#ff3b4a' : '#ff6a3d';
-      ctx.fillRect(cx - r * 1.4, cy - r * 1.2, r * 2.8 * fill, r * 2.4);
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-      ctx.beginPath();
-      ctx.ellipse(cx - r * 0.42, cy - r * 0.35, r * 0.28, r * 0.18, -0.6, 0, Math.PI * 2);
+      ctx.fillStyle = '#2a1418';
       ctx.fill();
-      ctx.restore();
+      if (fill > 0) {
+        ctx.save();
+        heartPath(ctx, cx, cy, r);
+        ctx.clip();
+        ctx.fillStyle = fill >= 1 ? '#ff3b4a' : '#ff6a3d';
+        ctx.fillRect(cx - r * 1.4, cy - r * 1.2, r * 2.8 * fill, r * 2.4);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.beginPath();
+        ctx.ellipse(cx - r * 0.42, cy - r * 0.35, r * 0.28, r * 0.18, -0.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+      heartPath(ctx, cx, cy, r);
+      ctx.strokeStyle = fill > 0 ? '#ffe0e0' : '#6c5a60';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
     }
-    heartPath(ctx, cx, cy, r);
-    ctx.strokeStyle = fill > 0 ? '#ffe0e0' : '#6c5a60';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
     ctx.restore();
   }
   // Heart shards flying off (screen space)
@@ -533,24 +563,45 @@ export function renderHud(ctx, game) {
   // W4-M3.2: 5 arcade frog hearts (20 HP each, partial fill) — shake & shatter on damage
   drawHeartRow(ctx, game, player);
 
-  // Equipment Status Pills (Shield / Jetpack / Overdrive)
-  let eqX = 200;
+  // Equipment Status Pills (Shield / Jetpack / Overdrive) with sprite icons
+  let eqX = 196;
+  const imgs = game?.assets?.images;
   if (player.shield > 0) {
-    drawOutlinedText(ctx, `盾:${Math.ceil(player.shield)}`, eqX, 50, '900 10px "Microsoft YaHei", Consolas, sans-serif', '#66f0ff', '#000', 3);
-    eqX += 38;
+    const shImg = imgs?.equipShield;
+    if (shImg) {
+      ctx.drawImage(shImg, eqX, 38, 14, 14);
+      drawOutlinedText(ctx, `${Math.ceil(player.shield)}`, eqX + 16, 50, '900 10px Consolas, sans-serif', '#66f0ff', '#000', 3);
+      eqX += 38;
+    } else {
+      drawOutlinedText(ctx, `盾:${Math.ceil(player.shield)}`, eqX, 50, '900 10px "Microsoft YaHei", Consolas, sans-serif', '#66f0ff', '#000', 3);
+      eqX += 38;
+    }
   }
   if (player.hasJetpack) {
-    drawOutlinedText(ctx, '喷射', eqX, 50, '900 10px "Microsoft YaHei", sans-serif', '#ffae42', '#000', 3);
-    eqX += 28;
+    const jpImg = imgs?.equipJetpack;
+    if (jpImg) {
+      ctx.drawImage(jpImg, eqX, 38, 14, 14);
+      drawOutlinedText(ctx, '喷', eqX + 15, 50, '900 10px "Microsoft YaHei", sans-serif', '#ffae42', '#000', 3);
+      eqX += 29;
+    } else {
+      drawOutlinedText(ctx, '喷射', eqX, 50, '900 10px "Microsoft YaHei", sans-serif', '#ffae42', '#000', 3);
+      eqX += 28;
+    }
   }
   if (player.overdrive > 0) {
-    drawOutlinedText(ctx, `狂${Math.ceil(player.overdrive)}s`, eqX, 50, '900 10px "Microsoft YaHei", Consolas, sans-serif', '#ffe94d', '#000', 3);
+    const odImg = imgs?.equipOverdrive;
+    if (odImg) {
+      ctx.drawImage(odImg, eqX, 38, 14, 14);
+      drawOutlinedText(ctx, `${Math.ceil(player.overdrive)}s`, eqX + 15, 50, '900 10px Consolas, sans-serif', '#ffe94d', '#000', 3);
+    } else {
+      drawOutlinedText(ctx, `狂${Math.ceil(player.overdrive)}s`, eqX, 50, '900 10px "Microsoft YaHei", Consolas, sans-serif', '#ffe94d', '#000', 3);
+    }
   }
 
   // Weapon & Ammo + Bombs
   const wInfo = WEAPON_LABELS[player.weapon] || WEAPON_LABELS.P;
   const ammoText = player.weapon === 'P' ? '∞' : String(player.ammo);
-  const fIcon = wInfo.iconKey && game?.assets?.images?.[wInfo.iconKey];
+  const fIcon = wInfo.iconKey && imgs?.[wInfo.iconKey];
   const slimeN = player.slimeAmmo || 0;
   const wFont = slimeN > 0 ? '900 10px "Microsoft YaHei", Consolas, sans-serif' : `900 ${fontPx(12, 16)}px "Microsoft YaHei", Consolas, sans-serif`;
   const wText = (fIcon ? `${wInfo.cn} ${ammoText}` : `ARMS:${wInfo.cn} ${ammoText}`);
@@ -564,7 +615,19 @@ export function renderHud(ctx, game) {
     ctx.restore();
     drawOutlinedText(ctx, `+黏液×${slimeN}`, wX + ww + 4, 76, '900 10px "Microsoft YaHei", Consolas, sans-serif', '#b8ff5c', '#000', 3);
   }
-  drawOutlinedText(ctx, `BOMB:${player.bombs}`, 304 + TW, 76, `900 ${fontPx(12, 16)}px Consolas, monospace`, '#ffb74d', '#000', 3, 'right');
+  const bombImg = imgs?.propBombPickup;
+  const bombRightX = 304 + TW;
+  if (bombImg) {
+    const bLabel = `×${player.bombs}`;
+    ctx.save();
+    ctx.font = `900 ${fontPx(12, 16)}px Consolas, monospace`;
+    const bw = ctx.measureText(bLabel).width;
+    ctx.restore();
+    ctx.drawImage(bombImg, bombRightX - bw - 18, 62, 16, 16);
+    drawOutlinedText(ctx, bLabel, bombRightX, 76, `900 ${fontPx(12, 16)}px Consolas, monospace`, '#ffb74d', '#000', 3, 'right');
+  } else {
+    drawOutlinedText(ctx, `BOMB:${player.bombs}`, bombRightX, 76, `900 ${fontPx(12, 16)}px Consolas, monospace`, '#ffb74d', '#000', 3, 'right');
+  }
 
   // Rideable Vehicle HUD bar when piloting!
   if (player.inSlug && slug && slug.active) {
@@ -841,26 +904,31 @@ export function renderHud(ctx, game) {
     }
   }
 
-  // Iconic blinking "GO >>>" arrow when wave cleared!
+  // Iconic blinking "GO >>>" arrow when wave cleared! (W6-ART3 sprite with polygon fallback)
   if (showGoArrow && Math.floor(time * 4) % 2 === 0) {
     ctx.save();
     const ax = VIEW_WIDTH - 92;
     const ay = 132;
     _hudRects.push({ id: 'goArrow', x: ax - 37, y: ay - 32, w: 93, h: 64 });
-    ctx.fillStyle = '#ff3824';
-    ctx.strokeStyle = '#fff59d';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(ax - 35, ay - 16);
-    ctx.lineTo(ax + 12, ay - 16);
-    ctx.lineTo(ax + 12, ay - 30);
-    ctx.lineTo(ax + 52, ay);
-    ctx.lineTo(ax + 12, ay + 30);
-    ctx.lineTo(ax + 12, ay + 16);
-    ctx.lineTo(ax - 35, ay + 16);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    const goImg = imgs?.art3_ui_go_arrow;
+    if (goImg) {
+      ctx.drawImage(goImg, ax - 38, ay - 28, 92, 56);
+    } else {
+      ctx.fillStyle = '#ff3824';
+      ctx.strokeStyle = '#fff59d';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(ax - 35, ay - 16);
+      ctx.lineTo(ax + 12, ay - 16);
+      ctx.lineTo(ax + 12, ay - 30);
+      ctx.lineTo(ax + 52, ay);
+      ctx.lineTo(ax + 12, ay + 30);
+      ctx.lineTo(ax + 12, ay + 16);
+      ctx.lineTo(ax - 35, ay + 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
     drawOutlinedText(ctx, 'GO!', ax - 6, ay + 7, '900 22px Impact, sans-serif', '#fff799', '#000', 4, 'center');
     ctx.restore();
   }
