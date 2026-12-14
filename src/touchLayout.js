@@ -3,6 +3,7 @@
 import { canOfferGrassToEmperor } from './systems/narrative.js';
 import { hasAbility } from './systems/frogAbilities.js';
 import { IS_TOUCH_DEV } from './touchDetect.js';
+import { initTouchCustom, startLayoutEdit } from './touchCustom.js';
 import { installUpdateButton, currentCacheVersion } from './appUpdate.js';
 
 const TOUCH_DEFAULTS_KEY = 'frogslug_touch_defaults_v1';
@@ -11,6 +12,7 @@ const BATTLE_STATES = new Set(['playing', 'paused']);
 export function initTouchLayout() {
   if (!IS_TOUCH_DEV) return;
   document.body.classList.add('is-touch');
+  initTouchCustom();
 
   const gear = document.getElementById('touch-gear');
   const panel = document.getElementById('touch-menu');
@@ -21,10 +23,10 @@ export function initTouchLayout() {
     Array.from(bar.querySelectorAll('[id^="btn-"]')).forEach((b) => panel.appendChild(b));
   }
   let pausedByMenu = false;
-  const setOpen = (open) => {
+  const setOpen = (open, keepPaused) => {
     if (!panel || !backdrop) return;
     const g = window.__FROG_SLUG__;
-    if (g) {
+    if (g && !keepPaused) {
       if (open && g.state === 'playing') { g.togglePause(); pausedByMenu = true; }
       else if (!open && pausedByMenu) { if (g.state === 'paused') g.togglePause(); pausedByMenu = false; }
     }
@@ -54,6 +56,19 @@ export function initTouchLayout() {
       if (g) g.input.justPressed.add('KeyR');
     });
     panel.appendChild(rb);
+    // 按键布局：关菜单、保持暂停，进编辑模式；保存/取消后恢复
+    const lb = document.createElement('button');
+    lb.id = 'btn-layout'; lb.type = 'button'; lb.className = 'mini-btn';
+    lb.textContent = '按键布局';
+    lb.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      setOpen(false, true);
+      startLayoutEdit(() => {
+        const g = window.__FROG_SLUG__;
+        if (g && pausedByMenu) { if (g.state === 'paused') g.togglePause(); pausedByMenu = false; }
+      });
+    });
+    panel.appendChild(lb);
     // 更新游戏（清离线缓存后重新下载最新版）
     installUpdateButton(panel, () => setOpen(false));
   }

@@ -1,4 +1,5 @@
 // Unified streamlined keyboard, mouse-aim, and touch arcade input manager
+import { getStickScale } from './touchCustom.js';
 import { VIEW_WIDTH, VIEW_HEIGHT } from './constants.js';
 
 export class InputManager {
@@ -116,7 +117,8 @@ export class InputManager {
 
   // PWA P3b: floating left stick + right-hand action buttons, all via pointer events (multi-touch by pointerId).
   _initTouchControls() {
-    const STICK_R = 50, DEAD = 0.3, SIN22 = 0.383;
+    const DEAD = 0.3, SIN22 = 0.383;
+    const stickR = () => 50 * getStickScale();
     this._touchHeld = new Set();
     const btnPtrs = new Map(); // pointerId -> code
     let stick = null;          // { id, cx, cy, dirs:Set }
@@ -163,11 +165,11 @@ export class InputManager {
       let dx = x - stick.cx, dy = y - stick.cy;
       const len = Math.hypot(dx, dy);
       stick.moved = Math.max(stick.moved, len);
-      const clamp = Math.min(len, STICK_R);
+      const clamp = Math.min(len, stickR());
       const kx = len > 0 ? dx / len * clamp : 0, ky = len > 0 ? dy / len * clamp : 0;
       placeStick(stick.cx, stick.cy, kx, ky);
       const dirs = new Set();
-      if (len / STICK_R >= DEAD) {
+      if (len / stickR() >= DEAD) {
         if (dx / len < -SIN22) dirs.add('ArrowLeft');
         if (dx / len > SIN22) dirs.add('ArrowRight');
         if (dy / len < -SIN22) dirs.add('ArrowUp');
@@ -177,6 +179,11 @@ export class InputManager {
     };
 
     const onDown = (e) => {
+      if (document.body.classList.contains('touch-editing')) {
+        // 按键布局编辑中：不触发任何游戏输入、不出摇杆；工具条以外的触摸吞掉兼容鼠标事件
+        if (!(e.target && e.target.closest && e.target.closest('#touch-edit-bar, #touch-controls'))) e.preventDefault();
+        return;
+      }
       if (e.pointerType === 'touch' || e.pointerType === 'pen') this._lastTouchDown = performance.now();
       const code = codeAt(e.clientX, e.clientY);
       if (code) {
