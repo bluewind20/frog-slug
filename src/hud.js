@@ -1,6 +1,7 @@
 // Classic SNK Neo Geo Metal Slug Arcade HUD, 8-Stage Mission Select Title Screen, Boss Warning & Victory
 
 import { introFill } from './bosses/bossIntro.js';
+import { fontPx, isTouchFont } from './render/fontScale.js';
 import { STAGES, WORLD_WIDTH, VIEW_WIDTH, VIEW_HEIGHT } from './level.js';
 import { getSelectedCharacter, resolveCharacterSpriteKey } from './systems/characters.js';
 import { getHpTier } from './systems/hpTier.js';
@@ -23,21 +24,41 @@ export const WEAPON_LABELS = {
 };
 
 // W2-M1: Difficulty Toggle Pill Rect on Title Screen
-export function getDifficultyPillRect() {
-  return { x: VIEW_WIDTH - 196, y: 196, w: 174, h: 30 };
+export function getDifficultyPillRect(touch = false) {
+  return touch ? { x: VIEW_WIDTH - 196, y: 192, w: 174, h: 56 } : { x: VIEW_WIDTH - 196, y: 196, w: 174, h: 30 };
+}
+
+// 标题页所有可点胶囊矩形（画面与 game.js 命中判定共用）。触屏：高度 56 逻辑 px（x 约 0.72 缩放 ≈ 40 CSS px）。
+export function getTitleRects(touch = false) {
+  if (!touch) {
+    return {
+      char: { x: 22, y: 148, w: 194, h: 38 }, village: { x: VIEW_WIDTH - 196, y: 148, w: 174, h: 38 },
+      daily: { x: 230, y: 152, w: 120, h: 32 }, boss: { x: 358, y: 152, w: 126, h: 32 },
+      endless: { x: 492, y: 152, w: 126, h: 32 }, codex: { x: 626, y: 152, w: 120, h: 32 },
+      diff: getDifficultyPillRect(false),
+      arcade: { x: 78, y: 408, w: 178, h: 38 }, intro: { x: 704, y: 408, w: 178, h: 38 },
+    };
+  }
+  return {
+    char: { x: 22, y: 130, w: 194, h: 56 }, village: { x: VIEW_WIDTH - 196, y: 130, w: 174, h: 56 },
+    daily: { x: 230, y: 130, w: 120, h: 56 }, boss: { x: 358, y: 130, w: 126, h: 56 },
+    endless: { x: 492, y: 130, w: 126, h: 56 }, codex: { x: 626, y: 130, w: 120, h: 56 },
+    diff: getDifficultyPillRect(true),
+    arcade: { x: 78, y: 408, w: 178, h: 56 }, intro: { x: 704, y: 408, w: 178, h: 56 },
+  };
 }
 
 // Interactive stage card layout on Title Screen (2 rows x 4 columns)
-export function getStageCardRects() {
+export function getStageCardRects(touch = false) {
   const rects = [];
   const cols = 4;
   const cardW = 196;
-  const cardH = 54;
+  const cardH = touch ? 56 : 54;
   const gapX = 14;
-  const gapY = 10;
+  const gapY = touch ? 8 : 10;
   const totalW = cols * cardW + (cols - 1) * gapX;
   const startX = (VIEW_WIDTH - totalW) / 2;
-  const startY = 236;
+  const startY = touch ? 254 : 236;
   for (let i = 0; i < STAGES.length; i++) {
     const r = Math.floor(i / cols);
     const c = i % cols;
@@ -50,6 +71,12 @@ export function getStageCardRects() {
     });
   }
   return rects;
+}
+
+// 载具提示里的键盘说法 -> 触屏说法（桌面原文不变）
+function touchVehicleHint(h) {
+  return h.replace('按住↓', '摇杆下拉 ').replace('双击↓', '摇杆连点下 ').replace('双击→', '摇杆连点右 ')
+    .replace(/^L /, '点【手雷】').replace('长按跳', '长按【跳】');
 }
 
 function drawOutlinedText(ctx, text, x, y, font, fill, stroke = '#000', lineWidth = 4, align = 'left') {
@@ -115,6 +142,8 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
   drawOutlinedText(ctx, '1UP', 24, 24, '900 14px Consolas, monospace', '#7dff6b', '#000', 4, 'left');
 
   // W4-M5.4: secondary entries demoted to low-saturation capsules (hit rects unchanged, see game.js title click)
+  const touch = !!game?.input?.touchMode;
+  const T = getTitleRects(touch);
   const capsule = (x, y, w, h, icon, label, key, col) => {
     ctx.save();
     ctx.fillStyle = 'rgba(14, 20, 30, 0.62)';
@@ -134,27 +163,30 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
     ctx.font = '700 12px "Microsoft YaHei", Consolas, sans-serif';
     ctx.fillStyle = '#b4bfcc';
     ctx.fillText(label, x + 32, y + h / 2 + 4);
-    ctx.font = '700 10px Consolas, monospace';
-    ctx.textAlign = 'right';
-    ctx.fillStyle = 'rgba(180, 191, 204, 0.6)';
-    ctx.fillText(key, x + w - 12, y + h / 2 + 4);
+    if (!touch) { // 触屏没有键盘，快捷键小字隐藏
+      ctx.font = '700 10px Consolas, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(180, 191, 204, 0.6)';
+      ctx.fillText(key, x + w - 12, y + h / 2 + 4);
+    }
     ctx.restore();
   };
 
   const ch = getSelectedCharacter(game);
-  capsule(22, 148, 194, 38, '☺', `主角 ${ch.short}`, 'Tab', ch.accent || '#7dff6b');
-  capsule(VIEW_WIDTH - 196, 148, 174, 38, '⌂', '蛙村基地', 'V', '#9fd77a');
-  capsule(230, 152, 120, 32, '☀', '每日', 'F1', '#7fc9d4');
-  capsule(358, 152, 126, 32, '☠', 'BOSS连战', 'F2', '#d49a6a');
-  capsule(492, 152, 126, 32, '∞', '无尽羊潮', 'F3', '#d4bd6a');
-  capsule(626, 152, 120, 32, '❖', '图鉴', 'C', '#b79ad4');
+  const cap = (r, icon, label, key, col) => capsule(r.x, r.y, r.w, r.h, icon, label, key, col);
+  cap(T.char, '☺', `主角 ${ch.short}`, 'Tab', ch.accent || '#7dff6b');
+  cap(T.village, '⌂', '蛙村基地', 'V', '#9fd77a');
+  cap(T.daily, '☀', '每日', 'F1', '#7fc9d4');
+  cap(T.boss, '☠', 'BOSS连战', 'F2', '#d49a6a');
+  cap(T.endless, '∞', '无尽羊潮', 'F3', '#d4bd6a');
+  cap(T.codex, '❖', '图鉴', 'C', '#b79ad4');
 
   // Stage select header (compact)
-  drawOutlinedText(ctx, '选择关卡  ← → / 1-8', VIEW_WIDTH / 2 - 40, 218, '700 12px "Microsoft YaHei", Consolas, sans-serif', 'rgba(255, 234, 122, 0.75)', '#000', 3, 'center');
+  if (!touch) drawOutlinedText(ctx, '选择关卡  ← → / 1-8', VIEW_WIDTH / 2 - 40, 218, '700 12px "Microsoft YaHei", Consolas, sans-serif', 'rgba(255, 234, 122, 0.75)', '#000', 3, 'center');
 
   // W2-M1: Difficulty Toggle Capsule (Normal / Hard [H])
   {
-    const dRect = getDifficultyPillRect();
+    const dRect = T.diff;
     const hardUnlocked = isHardModeUnlocked(game);
     const isHardSel = hardUnlocked && getSelectedDifficulty(game) === 'hard';
     capsule(
@@ -167,7 +199,7 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
   }
 
   // 8 Stage Selector Cards (2x4)
-  const rects = getStageCardRects();
+  const rects = getStageCardRects(touch);
   const stageColors = ['#7dff6b', '#ffc84d', '#4df2c9', '#b88aff', '#4da6ff', '#38e8ff', '#8cd4ff', '#e07bff'];
 
   for (const rc of rects) {
@@ -252,7 +284,7 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
   }
 
   // Selected mission brief (compact, dim)
-  drawOutlinedText(ctx, `${stage.name} — ${stage.subtitle}`, VIEW_WIDTH / 2, 384, '700 13px "Microsoft YaHei", Consolas, sans-serif', 'rgba(170, 240, 160, 0.85)', '#000', 3, 'center');
+  drawOutlinedText(ctx, `${stage.name} — ${stage.subtitle}`, VIEW_WIDTH / 2, touch ? 392 : 384, '700 13px "Microsoft YaHei", Consolas, sans-serif', 'rgba(170, 240, 160, 0.85)', '#000', 3, 'center');
 
   // W4-M5.4: left breathing hero portrait + sparks
   {
@@ -293,9 +325,9 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
   {
     const pulse = 0.5 + 0.5 * Math.sin(time * 3.2);
     const bw = 410;
-    const bh = 46;
+    const bh = touch ? 56 : 46;
     const cx = VIEW_WIDTH / 2;
-    const cy = 427;
+    const cy = touch ? 436 : 427;
     const sc = 1 + pulse * 0.04;
     ctx.save();
     ctx.translate(cx, cy);
@@ -319,28 +351,30 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
     ctx.beginPath();
     ctx.roundRect(-bw / 2 + 6, -bh / 2 + 4, bw - 12, bh * 0.38, 8);
     ctx.fill();
-    drawOutlinedText(ctx, `▶ 开始战斗（第 ${stage.missionNum} 关）`, -10, 9, '900 24px "Microsoft YaHei", Impact, sans-serif', '#fffbe0', '#5a1e00', 5, 'center');
-    // tiny ENTER keycap
-    ctx.fillStyle = 'rgba(60, 20, 0, 0.55)';
-    ctx.beginPath();
-    ctx.roundRect(bw / 2 - 58, -9, 46, 18, 4);
-    ctx.fill();
-    ctx.font = '900 10px Consolas, monospace';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffe9b0';
-    ctx.fillText('ENTER', bw / 2 - 35, 4);
+    drawOutlinedText(ctx, `▶ 开始战斗（第 ${stage.missionNum} 关）`, touch ? 0 : -10, 9, '900 24px "Microsoft YaHei", Impact, sans-serif', '#fffbe0', '#5a1e00', 5, 'center');
+    if (!touch) { // tiny ENTER keycap（触屏隐藏）
+      ctx.fillStyle = 'rgba(60, 20, 0, 0.55)';
+      ctx.beginPath();
+      ctx.roundRect(bw / 2 - 58, -9, 46, 18, 4);
+      ctx.fill();
+      ctx.font = '900 10px Consolas, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffe9b0';
+      ctx.fillText('ENTER', bw / 2 - 35, 4);
+    }
     ctx.restore();
   }
 
   // W3-M2: Intro comic shortcut (low-saturation capsule, rect 704..882 x 408..446)
-  capsule(704, 408, 178, 38, '✎', '序章故事', 'I', '#c89ac0');
+  cap(T.intro, '✎', '序章故事', 'I', '#c89ac0');
   // W6-M12: Arcade mode capsule (rect 78..256 x 408..446)
-  capsule(78, 408, 178, 38, '★', '街机模式', 'F4', '#e0a860');
+  cap(T.arcade, '★', '街机模式', 'F4', '#e0a860');
   {
     const top = game?.save?.records?.arcadeBoard?.[0];
     const topText = top ? `TOP ${top.name} ${top.score}` : '暂无纪录';
     if (game) game._titleArcadeTop = topText;
-    drawOutlinedText(ctx, topText, 167, 462, '700 12px Consolas, "Microsoft YaHei", monospace', top ? '#ffd98a' : '#8e99a8', '#000', 3, 'center');
+    // 触屏：纪录文字不压青蛙精灵，挪到开始按钮正下方
+    drawOutlinedText(ctx, touch ? `街机 ${topText}` : topText, touch ? VIEW_WIDTH / 2 : 167, touch ? 492 : 462, '700 12px Consolas, "Microsoft YaHei", monospace', top ? '#ffd98a' : '#8e99a8', '#000', 3, 'center');
   }
 }
 
@@ -437,7 +471,8 @@ export function renderHud(ctx, game) {
   const { player, score, highScore, timer, powCount, slug, boss, banner, showGoArrow, time, stage } = game;
   drawDangerVignette(ctx, game);
   _hudRects.length = 0;
-  _hudRects.push({ id: 'portrait', x: 14, y: 10, w: 52, h: 80 }, { id: 'statsPanel', x: 70, y: 10, w: 242, h: 80 },
+  const TW = isTouchFont() ? 52 : 0; // 触屏字号放大后加宽左上属性面板
+  _hudRects.push({ id: 'portrait', x: 14, y: 10, w: 52, h: 80 }, { id: 'statsPanel', x: 70, y: 10, w: 242 + TW, h: 80 },
     { id: 'topCenter', x: VIEW_WIDTH / 2 - 100, y: 12, w: 200, h: 60 }, { id: 'topRight', x: VIEW_WIDTH - 224, y: 10, w: 210, h: 58 });
 
   // W3.0 Fix (Wave 2 Review): Compact Character Portrait Badge (14..66) + Stats Panel (70..312)
@@ -465,17 +500,21 @@ export function renderHud(ctx, game) {
       const phh = formImg ? Math.min(ph, (pImg.height / pImg.width) * pw) : ph;
       ctx.drawImage(pImg, bx + (bw - pw) / 2, by + 7 + (ph - phh) / 2, pw, phh);
     }
-    drawOutlinedText(
-      ctx,
-      ch.short,
-      bx + bw / 2,
-      by + 71,
-      '900 10px "Microsoft YaHei", Consolas, sans-serif',
-      ch.accent || '#7dff6b',
-      '#000',
-      3,
-      'center'
-    );
+    const nameFont = '900 10px "Microsoft YaHei", Consolas, sans-serif';
+    const nameCol = ch.accent || '#7dff6b';
+    const nameChars = Array.from(ch.short);
+    ctx.save();
+    ctx.font = nameFont;
+    const nameW = ctx.measureText(ch.short).width;
+    ctx.restore();
+    if (nameW <= bw - 2 || nameChars.length < 4) {
+      drawOutlinedText(ctx, ch.short, bx + bw / 2, by + 71, nameFont, nameCol, '#000', 3, 'center');
+    } else {
+      // 触屏字号放大后一行放不下：拆成两行
+      const half = Math.ceil(nameChars.length / 2);
+      drawOutlinedText(ctx, nameChars.slice(0, half).join(''), bx + bw / 2, by + 62, nameFont, nameCol, '#000', 3, 'center');
+      drawOutlinedText(ctx, nameChars.slice(half).join(''), bx + bw / 2, by + 77, nameFont, nameCol, '#000', 3, 'center');
+    }
   }
 
   // Top-left Metal Slug style HUD stats panel (x=70..312)
@@ -483,13 +522,13 @@ export function renderHud(ctx, game) {
   ctx.strokeStyle = '#6c809a';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.roundRect(70, 10, 242, 80, 6);
+  ctx.roundRect(70, 10, 242 + TW, 80, 6);
   ctx.fill();
   ctx.stroke();
 
   // Score & Lives
-  drawOutlinedText(ctx, `1UP ${String(score).padStart(7, '0')}`, 78, 30, '900 15px Consolas, monospace', '#fff275', '#000', 4);
-  drawOutlinedText(ctx, `LIVES x${player.lives}`, 304, 30, '900 13px Consolas, monospace', '#85ff6e', '#000', 4, 'right');
+  drawOutlinedText(ctx, `1UP ${String(score).padStart(7, '0')}`, 78, 30, `900 ${fontPx(15, 16)}px Consolas, monospace`, '#fff275', '#000', 4);
+  drawOutlinedText(ctx, `LIVES x${player.lives}`, 304 + TW, 30, `900 ${fontPx(13, 16)}px Consolas, monospace`, '#85ff6e', '#000', 4, 'right');
 
   // W4-M3.2: 5 arcade frog hearts (20 HP each, partial fill) — shake & shatter on damage
   drawHeartRow(ctx, game, player);
@@ -513,7 +552,7 @@ export function renderHud(ctx, game) {
   const ammoText = player.weapon === 'P' ? '∞' : String(player.ammo);
   const fIcon = wInfo.iconKey && game?.assets?.images?.[wInfo.iconKey];
   const slimeN = player.slimeAmmo || 0;
-  const wFont = slimeN > 0 ? '900 10px "Microsoft YaHei", Consolas, sans-serif' : '900 12px "Microsoft YaHei", Consolas, sans-serif';
+  const wFont = slimeN > 0 ? '900 10px "Microsoft YaHei", Consolas, sans-serif' : `900 ${fontPx(12, 16)}px "Microsoft YaHei", Consolas, sans-serif`;
   const wText = (fIcon ? `${wInfo.cn} ${ammoText}` : `ARMS:${wInfo.cn} ${ammoText}`);
   const wX = fIcon ? 99 : 78;
   if (fIcon) ctx.drawImage(fIcon, 76, 60, 20, 20);
@@ -525,7 +564,7 @@ export function renderHud(ctx, game) {
     ctx.restore();
     drawOutlinedText(ctx, `+黏液×${slimeN}`, wX + ww + 4, 76, '900 10px "Microsoft YaHei", Consolas, sans-serif', '#b8ff5c', '#000', 3);
   }
-  drawOutlinedText(ctx, `BOMB:${player.bombs}`, 304, 76, '900 12px Consolas, monospace', '#ffb74d', '#000', 3, 'right');
+  drawOutlinedText(ctx, `BOMB:${player.bombs}`, 304 + TW, 76, `900 ${fontPx(12, 16)}px Consolas, monospace`, '#ffb74d', '#000', 3, 'right');
 
   // Rideable Vehicle HUD bar when piloting!
   if (player.inSlug && slug && slug.active) {
@@ -581,7 +620,7 @@ export function renderHud(ctx, game) {
     // special-move hint for the first 6s after boarding
     if (vdef.hint && game.mode?.type !== 'arcade' && (game.time || 0) - (slug.boardedAt ?? -99) < 6) {
       game._vehicleHintDraws = (game._vehicleHintDraws || 0) + 1; // debug counter (W6-M12 verify)
-      drawOutlinedText(ctx, vdef.hint, 24, 146, '900 12px "Microsoft YaHei", sans-serif', vColor, '#000', 3);
+      drawOutlinedText(ctx, game.input?.touchMode ? touchVehicleHint(vdef.hint) : vdef.hint, 24, 146, '900 12px "Microsoft YaHei", sans-serif', vColor, '#000', 3);
     }
   }
 
@@ -594,7 +633,7 @@ export function renderHud(ctx, game) {
     isEndless ? '无尽羊潮 · 守卫蛙村' : `M${stage.missionNum}/8 · ${stage.name}`,
     hardActive ? VIEW_WIDTH / 2 - 22 : VIEW_WIDTH / 2,
     56,
-    '900 12px "Microsoft YaHei", Consolas, sans-serif',
+    `900 ${fontPx(12, 16)}px "Microsoft YaHei", Consolas, sans-serif`,
     isEndless ? '#9dff8c' : '#b8f4ff',
     '#000',
     3.5,
@@ -672,7 +711,7 @@ export function renderHud(ctx, game) {
     isEndless ? `本局击杀: ${endlessKills}` : `爷爷蛙营救: ${powCount}/${game.pows.length}`,
     VIEW_WIDTH - 26,
     54,
-    '900 13px "Microsoft YaHei", Consolas, sans-serif',
+    `900 ${fontPx(13, 16)}px "Microsoft YaHei", Consolas, sans-serif`,
     isEndless ? '#9dff8c' : '#ffda6b',
     '#000',
     3,
@@ -700,7 +739,7 @@ export function renderHud(ctx, game) {
     ctx.roundRect(VIEW_WIDTH - 190, 74, 176, 40, 6);
     ctx.fill();
     ctx.stroke();
-    drawOutlinedText(ctx, `${game.scoring.combo} COMBO  x${mult}`, VIEW_WIDTH - 24, 96, '900 15px Consolas, sans-serif', col, '#000', 3, 'right');
+    drawOutlinedText(ctx, `${game.scoring.combo} COMBO  x${mult}`, VIEW_WIDTH - 24, 96, `900 ${fontPx(15, 16)}px Consolas, sans-serif`, col, '#000', 3, 'right');
     const ratio = Math.max(0, Math.min(1, game.scoring.comboTimer / 2.5));
     ctx.fillStyle = '#1b222c';
     ctx.fillRect(VIEW_WIDTH - 180, 103, 156, 5);
@@ -943,9 +982,9 @@ export function renderHud(ctx, game) {
       if (player.form === 'frozen') statusTxt = `冰封! 连按跳 ${fd.taps || 0}`;
       else if (player.form === 'balloon') statusTxt = `气球 ${Math.max(0, Math.round(fd.gas || 0))}%`;
       else statusTxt = '蝌蚪形态';
-    } else if (player.mouth) statusTxt = player.mouth.kind === 'goat' ? '含羊! Q吐' : '含弹! Q吐';
-    else if (player.swinging) { statusTxt = '荡索中 跳松'; statusCol = '#f2d9eb'; }
-    else if (game.abilities && (game.abilities.croakEnergy || 0) >= 100) { statusTxt = '呱! [I]'; statusCol = '#d6ff80'; }
+    } else if (player.mouth) statusTxt = player.mouth.kind === 'goat' ? (game.input?.touchMode ? '含羊! 点【舌】吐' : '含羊! Q吐') : (game.input?.touchMode ? '含弹! 点【舌】吐' : '含弹! Q吐');
+    else if (player.swinging) { statusTxt = game.input?.touchMode ? '荡索中 点【跳】松' : '荡索中 跳松'; statusCol = '#f2d9eb'; }
+    else if (game.abilities && (game.abilities.croakEnergy || 0) >= 100) { statusTxt = game.input?.touchMode ? '呱! 点【呱】' : '呱! [I]'; statusCol = '#d6ff80'; }
     if (statusTxt) {
       drawOutlinedText(ctx, statusTxt, sx, player.y - 100, '900 10px "Microsoft YaHei", Consolas, sans-serif', statusCol, '#000', 3, 'center');
       _hudRects.push({ id: 'playerStatusText', x: sx - 36, y: player.y - 110, w: 72, h: 13 });
@@ -966,7 +1005,7 @@ export function renderOverlayScreen(ctx, mode, game) {
 
   if (mode === 'paused') {
     drawOutlinedText(ctx, 'PAUSED · 游戏暂停', VIEW_WIDTH / 2, VIEW_HEIGHT / 2 - 22, '900 44px Impact, "Microsoft YaHei", sans-serif', '#ffe56b', '#000', 7, 'center');
-    drawOutlinedText(ctx, game.mode?.type === 'arcade' ? '按 P / ESC 继续游戏 · 点击右上角「选关」放弃街机' : '按 P / ESC 继续游戏 · 按 R 重开本关 · 点击右上角「选关」返回标题', VIEW_WIDTH / 2, VIEW_HEIGHT / 2 + 30, '700 17px "Microsoft YaHei", sans-serif', '#e4edf5', '#000', 4, 'center');
+    drawOutlinedText(ctx, game.input?.touchMode ? '点击屏幕继续游戏 · 点齿轮「选关」返回标题' : game.mode?.type === 'arcade' ? '按 P / ESC 继续游戏 · 点击右上角「选关」放弃街机' : '按 P / ESC 继续游戏 · 按 R 重开本关 · 点击右上角「选关」返回标题', VIEW_WIDTH / 2, VIEW_HEIGHT / 2 + 30, '700 17px "Microsoft YaHei", sans-serif', '#e4edf5', '#000', 4, 'center');
   } else if (mode === 'victory' && game.mode?.type === 'arcade' && game.scoring?.lastSummary?.arcadeTally) {
     const titleText = hasNext ? `MISSION ${stage.missionNum} COMPLETE!` : 'ALL 8 MISSIONS COMPLETE!!';
     drawOutlinedText(ctx, titleText, VIEW_WIDTH / 2, 100, '900 italic 50px Impact, sans-serif', '#ffe94d', '#1c0b00', 9, 'center');
@@ -1000,7 +1039,7 @@ export function renderOverlayScreen(ctx, mode, game) {
       drawOutlinedText(ctx, summary.rank, VIEW_WIDTH / 2 + 330, 250, '900 italic 84px Impact, sans-serif', rankCol, '#000', 9, 'center');
       drawOutlinedText(ctx, `本次续关 ${game.mode?.arcade?.continues || 0} 次`, VIEW_WIDTH / 2, 412, '700 16px "Microsoft YaHei", sans-serif', '#a8bed4', '#000', 4, 'center');
     }
-    drawOutlinedText(ctx, '按 ENTER 继续', VIEW_WIDTH / 2, 456, '900 22px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 5, 'center');
+    drawOutlinedText(ctx, game.input?.touchMode ? '点击屏幕 继续' : '按 ENTER 继续', VIEW_WIDTH / 2, 456, '900 22px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 5, 'center');
   } else if (mode === 'victory') {
     const titleText = hasNext ? `MISSION ${stage.missionNum} COMPLETE!` : 'ALL 8 MISSIONS COMPLETE!!';
     const subText = hasNext
@@ -1111,16 +1150,17 @@ export function renderOverlayScreen(ctx, mode, game) {
       drawOutlinedText(ctx, `路线：${rm?.name || summary.route}（已探索 ${summary.routesDone}/2）`, VIEW_WIDTH / 2 - 220, 378, '700 14px "Microsoft YaHei", Consolas, sans-serif', rcol, '#000', 3, 'left');
     }
 
+    const tch = !!game.input?.touchMode;
     const cta = hasNext
-      ? `按 ENTER / SPACE / 点击画面 进入 MISSION ${nextStage.missionNum}：${nextStage.name} ▶`
-      : '按 ENTER / SPACE 返回主菜单重新挑战全部 8 关！';
+      ? (tch ? `点击屏幕 进入 MISSION ${nextStage.missionNum}：${nextStage.name} ▶` : `按 ENTER / SPACE / 点击画面 进入 MISSION ${nextStage.missionNum}：${nextStage.name} ▶`)
+      : (tch ? '点击屏幕 返回主菜单重新挑战全部 8 关！' : '按 ENTER / SPACE 返回主菜单重新挑战全部 8 关！');
     drawOutlinedText(ctx, cta, VIEW_WIDTH / 2, 444, '900 20px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 5, 'center');
-    drawOutlinedText(ctx, '按 R 重玩本关', VIEW_WIDTH / 2, 476, '700 14px "Microsoft YaHei", sans-serif', '#a8bed4', '#000', 3, 'center');
+    if (!tch) drawOutlinedText(ctx, '按 R 重玩本关', VIEW_WIDTH / 2, 476, '700 14px "Microsoft YaHei", sans-serif', '#a8bed4', '#000', 3, 'center');
   } else if (mode === 'gameover') {
     drawOutlinedText(ctx, 'GAME OVER', VIEW_WIDTH / 2, 195, '900 italic 66px Impact, sans-serif', '#ff4738', '#000', 10, 'center');
     drawOutlinedText(ctx, `在 MISSION ${stage.missionNum}（${stage.name}）暂时撤退了，重整旗鼓再战！`, VIEW_WIDTH / 2, 248, '900 19px "Microsoft YaHei", sans-serif', '#ffd98a', '#000', 5, 'center');
     drawOutlinedText(ctx, `SCORE: ${String(game.score).padStart(7, '0')}`, VIEW_WIDTH / 2, 306, '900 26px Consolas, monospace', '#ffffff', '#000', 5, 'center');
-    drawOutlinedText(ctx, '按 ENTER / SPACE / R 投币续关本关 (CONTINUE)', VIEW_WIDTH / 2, 382, '900 21px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 5, 'center');
+    drawOutlinedText(ctx, game.input?.touchMode ? '点击屏幕 投币续关本关 (CONTINUE)' : '按 ENTER / SPACE / R 投币续关本关 (CONTINUE)', VIEW_WIDTH / 2, 382, '900 21px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 5, 'center');
   } else if (mode === 'arcade_continue') {
     const ac = game.arcadeContinue || { timer: 0 };
     const n = game.mode?.arcade?.continues || 0;
@@ -1242,7 +1282,7 @@ export function renderOverlayScreen(ctx, mode, game) {
         drawOutlinedText(ctx, '---', X + cols.name, y, f, '#5d6b7c', '#000', 3, 'left');
       }
     }
-    drawOutlinedText(ctx, '按 ENTER 返回标题', VIEW_WIDTH / 2, 484, '900 17px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 4, 'center');
+    drawOutlinedText(ctx, game.input?.touchMode ? '点击屏幕 返回标题' : '按 ENTER 返回标题', VIEW_WIDTH / 2, 484, '900 17px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 4, 'center');
   }
 
   ctx.restore();

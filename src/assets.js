@@ -727,18 +727,23 @@ function patchDrawImageForMobile() {
   };
 }
 
-function isMobileAssets() {
-  if (typeof location === 'undefined') return false;
-  if (/[?&]touch=1(&|$)/.test(location.search)) return true;
-  return !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
+// Single source of truth: does this device load the "@m" image set? (index.html reads it via window.useMobileAssets to pick the SW precache set)
+export function useMobileAssets() {
+  if (typeof navigator === 'undefined') return false;
+  // low-memory devices (Chrome only exposes deviceMemory), or a device where the perfGovernor already hit its lowest tier
+  if (typeof navigator.deviceMemory === 'number' && navigator.deviceMemory <= 2) return true;
+  try { if (localStorage.getItem('frogslug.lowperf') === '1') return true; } catch (_) { /* ignore */ }
+  return false;
 }
+
+if (typeof window !== 'undefined') window.useMobileAssets = useMobileAssets;
 
 export async function loadAllAssets(onProgress) {
   const entries = Object.entries(ASSET_MANIFEST);
   const loaded = {};
   let count = 0;
   let mobileMap = null;
-  if (isMobileAssets() && window.SW_DIST === true) { // dist build only (dev root has no @m variants)
+  if (useMobileAssets() && window.SW_DIST === true) { // dist build only (dev root has no @m variants)
     try {
       const r = await fetch('./assets/mobile_scale.json');
       if (r.ok) mobileMap = await r.json();

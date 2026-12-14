@@ -6,6 +6,7 @@
 //   Guard Post (spared >= 5 surrendered goat guard easter egg!)
 
 import { VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from '../constants.js';
+import { isTouchFont } from '../render/fontScale.js';
 import { STAGES } from '../level.js';
 import { FROG_ABILITIES_CFG } from './frogAbilities.js';
 import {
@@ -576,19 +577,23 @@ export function renderVillage(ctx, game) {
       const labelX = Math.max(68, Math.min(VIEW_WIDTH - 68, sx));
       const isNear = v.nearBuilding && v.nearBuilding.id === b.id;
       ctx.save();
+      const stateTxt = lvl === 1 ? `废墟(救${b.repairPows}蛙)` : lvl === 2 ? '修好' : 'Lv.3';
+      const labelTxt = `${b.name} · ${stateTxt}`;
+      ctx.font = '700 12px "Microsoft YaHei", Consolas, sans-serif';
+      // 触屏字号放大后按文字宽度加宽标签（桌面保持 128）
+      const pw = isTouchFont() ? Math.max(128, Math.ceil(ctx.measureText(labelTxt).width) + 16) : 128;
+      const lx = isTouchFont() ? Math.max(pw / 2 + 4, Math.min(VIEW_WIDTH - pw / 2 - 4, sx)) : labelX;
       ctx.fillStyle = isNear ? 'rgba(30, 56, 26, 0.92)' : 'rgba(12, 18, 26, 0.78)';
       ctx.strokeStyle = isNear ? '#ffd84d' : (lvl >= 2 ? '#7dff6b' : '#8894a3');
       ctx.lineWidth = isNear ? 2.5 : 1.5;
       ctx.beginPath();
-      ctx.roundRect(labelX - 64, GROUND_Y - 182, 128, 30, 6);
+      ctx.roundRect(lx - pw / 2, GROUND_Y - 182, pw, 30, 6);
       ctx.fill();
       ctx.stroke();
 
-      const stateTxt = lvl === 1 ? `废墟(救${b.repairPows}蛙)` : lvl === 2 ? '修好' : 'Lv.3';
       ctx.fillStyle = lvl >= 2 ? '#b8ff6b' : '#cccccc';
-      ctx.font = '700 12px "Microsoft YaHei", Consolas, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(`${b.name} · ${stateTxt}`, labelX, GROUND_Y - 163);
+      ctx.fillText(labelTxt, lx, GROUND_Y - 163);
       ctx.restore();
     }
 
@@ -734,7 +739,7 @@ export function renderVillage(ctx, game) {
   ctx.fillStyle = '#ffffff';
   ctx.font = '700 14px "Microsoft YaHei", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('返回选关 (ESC)', VIEW_WIDTH - 94, 36);
+  ctx.fillText(isTouchFont() ? '返回选关' : '返回选关 (ESC)', VIEW_WIDTH - 94, 36);
   ctx.restore();
 
   // Bottom prompt
@@ -745,7 +750,7 @@ export function renderVillage(ctx, game) {
     ctx.fillStyle = '#ffd84d';
     ctx.font = '700 14px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(`按 Enter / ↑ 或点击进入【${v.nearBuilding.name}】`, VIEW_WIDTH / 2, VIEW_HEIGHT - 18);
+    ctx.fillText(isTouchFont() ? `点击进入【${v.nearBuilding.name}】` : `按 Enter / ↑ 或点击进入【${v.nearBuilding.name}】`, VIEW_WIDTH / 2, VIEW_HEIGHT - 18);
     ctx.restore();
   }
 

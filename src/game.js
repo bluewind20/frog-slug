@@ -9,7 +9,7 @@ import { hydrateProp, hydratePow } from './systems/entityInit.js';
 import { STAGES, createStageData, WORLD_WIDTH, VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from './level.js';
 import { getHpTierId, heartUnit, healPlayer } from './systems/hpTier.js';
 import { vehicleDef, vehicleBodyScale, isFreeFlight, vehicleHurtChip, initVehicleRam, tryVehicleRam, updateVehicleRam, scheduleVehicleSupply, vehicleJumpOverride, onVehicleLand, vehicleSpeedOverride, isSkimming, applySkimPin, updateStriderTail, fireStriderSplash, updateBeetle, updateDragonflyDive, updateJetAfterburner, isBurrowed, WALL_KINDS } from './systems/vehicles.js';
-import { getStageCardRects, getDifficultyPillRect } from './hud.js';
+import { getStageCardRects, getTitleRects } from './hud.js';
 import { renderGameWorld } from './render/worldRenderer.js';
 import { createTongueState, updateTongue } from './systems/tongue.js';
 import { enterForm, exitForm, updateForm, getFormMoveMult, formBlocksJump, formBlocksGrenade, fireFormWeapon, applyFormDamage, fireCdMult, describeForm, initFormSources } from './systems/frogForms.js';
@@ -703,7 +703,11 @@ export class FrogSlugGame {
       return;
     }
 
-    if (this.state === 'paused') return;
+    if (this.state === 'paused') {
+      // #6: on touch, tapping the canvas resumes
+      if (this.input.touchMode && this.input.mouseJustLeft) this.togglePause();
+      return;
+    }
 
     // T5: Real-dt juice/slowMo/zoom/face update
     updateJuice(this, rawDt);
@@ -967,36 +971,35 @@ export class FrogSlugGame {
       const mx = this.input.clickCanvasX;
       const my = this.input.clickCanvasY;
       // T9: Click Frog Village button on title screen
-      if (mx >= VIEW_WIDTH - 196 && mx <= VIEW_WIDTH - 22 && my >= 148 && my <= 186) {
+      const tr = getTitleRects(this.input.touchMode);
+      const inR = (r) => mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h;
+      if (inR(tr.village)) {
         this.enterVillage();
         return;
       }
       // T13: Click Character Selector button on title screen
-      if (mx >= 22 && mx <= 216 && my >= 148 && my <= 186) {
+      if (inR(tr.char)) {
         cycleCharacter(this, 1);
         this.audio.playStageSelect();
         return;
       }
       // T14 & T15: Click Mode / Codex pills on title screen
-      if (my >= 152 && my <= 184) {
-        if (mx >= 230 && mx <= 350) { this.startDailyChallenge(); return; }
-        if (mx >= 358 && mx <= 484) { this.startBossRush(); return; }
-        if (mx >= 492 && mx <= 618) { this.startEndlessMode(); return; }
-        if (mx >= 626 && mx <= 746) { this.openCodex('enemies'); return; }
-      }
+      if (inR(tr.daily)) { this.startDailyChallenge(); return; }
+      if (inR(tr.boss)) { this.startBossRush(); return; }
+      if (inR(tr.endless)) { this.startEndlessMode(); return; }
+      if (inR(tr.codex)) { this.openCodex('enemies'); return; }
       // W6-M12: Click Arcade Mode pill on title screen
-      if (mx >= 78 && mx <= 256 && my >= 408 && my <= 446) {
+      if (inR(tr.arcade)) {
         this.startArcadeMode();
         return;
       }
       // W3-M2: Click Intro Story comic shortcut pill on title screen
-      if (mx >= 704 && mx <= 882 && my >= 408 && my <= 446) {
+      if (inR(tr.intro)) {
         startComicCutscene(this, 'intro', () => this.returnToTitle());
         return;
       }
       // W2-M1: Click Difficulty Toggle pill on title screen
-      const dRect = getDifficultyPillRect();
-      if (mx >= dRect.x && mx <= dRect.x + dRect.w && my >= dRect.y && my <= dRect.y + dRect.h) {
+      if (inR(tr.diff)) {
         if (isHardModeUnlocked(this)) {
           this.toggleDifficulty();
           this.audio.playStageSelect();
@@ -1005,7 +1008,7 @@ export class FrogSlugGame {
         }
         return;
       }
-      const rects = getStageCardRects();
+      const rects = getStageCardRects(this.input.touchMode);
       let clickedCard = false;
       for (const rc of rects) {
         if (mx >= rc.x && mx <= rc.x + rc.w && my >= rc.y && my <= rc.y + rc.h) {
@@ -4091,7 +4094,8 @@ export class FrogSlugGame {
 
   _updateCamera(dt) {
     if (this.zoneCam) { this.camX = this.zoneCam.minX; return; } // hidden room: fixed camera, no camMinX ratchet
-    let targetCam = this.player.x - VIEW_WIDTH * 0.34;
+    // 触屏：玩家屏幕位置更靠右(0.40)，避免左手拇指(摇杆)盖住青蛙；桌面保持 0.34
+    let targetCam = this.player.x - VIEW_WIDTH * (this.input?.touchMode ? 0.40 : 0.34);
     if (this.activeLockEncounter) {
       targetCam = this._getEffectiveLockCamX(this.activeLockEncounter);
     }

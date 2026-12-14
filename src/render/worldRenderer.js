@@ -2,6 +2,7 @@
 // Strictly rendering only — zero gameplay state mutations.
 
 import { renderBossIntroBg, renderBossIntroFg, beginBossIntroClip } from '../bosses/bossIntro.js';
+import { isTouchFont } from './fontScale.js';
 import { VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from '../level.js';
 import { renderTitleScreen, renderHud, renderOverlayScreen } from '../hud.js';
 import { renderAnchors, renderTongue } from '../systems/tongue.js';
@@ -211,7 +212,7 @@ export function renderGameWorld(game) {
     ctx.fillStyle = '#b8ff6b';
     ctx.font = '700 13px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('银河大帝饿坏了！按 [G] 请它吃草触发隐藏和平结局！', VIEW_WIDTH / 2, 111);
+    ctx.fillText(isTouchFont() ? '银河大帝饿坏了！点【献草】请它吃草触发隐藏和平结局！' : '银河大帝饿坏了！按 [G] 请它吃草触发隐藏和平结局！', VIEW_WIDTH / 2, 111);
     ctx.restore();
   }
 

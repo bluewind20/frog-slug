@@ -11,9 +11,12 @@ import { VEHICLE_DEFS, vehicleDef, describeVehicle } from './systems/vehicles.js
 import { spawnSkit } from './systems/idleSkits.js';
 import { breakBossPart, bossHitTest } from './bosses/bossParts.js';
 import { initTouchLayout } from './touchLayout.js';
+import { installFontScale } from './render/fontScale.js';
+import { createPerfGovernor, PERF_TIERS } from './perfGovernor.js';
 import { applyHpTier, getHpTier, getHpTierId } from './systems/hpTier.js';
 
 initTouchLayout();
+installFontScale();
 
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
@@ -27,14 +30,25 @@ const btnPause = document.getElementById('btn-pause');
 
 // Hi-DPI backing store: render the 960x540 logical view at the canvas' real on-screen pixel size
 // (capped at 3x) instead of stretching a 960x540 bitmap, so text/UI/VFX stay sharp.
-// P4: on touch devices render at a fixed 0.75x of the view (software-raster cost scales with canvas pixels; 4x CPU throttle test)
+// P4 -> parity #2: touch devices render at up to 2.0x (GPU raster handles it); perfGovernor steps the cap down
+// (2.0 -> 1.5 -> 1.0 -> 0.75) only when real frame rate drops. Desktop logic is unchanged (cap 3, floor 1, no governor).
 const IS_TOUCH_DEV = /[?&]touch=1(&|$)/.test(location.search) || !!(window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches);
-const MAX_RENDER_SCALE = IS_TOUCH_DEV ? 0.75 : 3;
-function syncCanvasResolution() {
+const MAX_RENDER_SCALE = IS_TOUCH_DEV ? PERF_TIERS[0] : 3;
+function naturalScale() {
   const rect = canvas.getBoundingClientRect();
-  if (rect.width < 2 || rect.height < 2) return;
-  const dpr = window.devicePixelRatio || 1;
-  const scale = Math.max(IS_TOUCH_DEV ? 0.75 : 1, Math.min(MAX_RENDER_SCALE, (rect.width * dpr) / VIEW_WIDTH));
+  if (rect.width < 2 || rect.height < 2) return 0;
+  return (rect.width * (window.devicePixelRatio || 1)) / VIEW_WIDTH;
+}
+const governor = createPerfGovernor({
+  enabled: IS_TOUCH_DEV,
+  getNaturalScale: naturalScale,
+  onChange: () => syncCanvasResolution(),
+});
+function syncCanvasResolution() {
+  const nat = naturalScale();
+  if (nat === 0) return;
+  const cap = IS_TOUCH_DEV ? Math.min(MAX_RENDER_SCALE, governor.cap) : MAX_RENDER_SCALE;
+  const scale = Math.max(IS_TOUCH_DEV ? 0.75 : 1, Math.min(cap, nat));
   const w = Math.round(VIEW_WIDTH * scale);
   const h = Math.round(VIEW_HEIGHT * scale);
   if (canvas.width !== w || canvas.height !== h) {
@@ -80,6 +94,8 @@ async function boot() {
 
   const game = new FrogSlugGame(canvas, assets, input, audio);
   window.__FROG_SLUG__ = game;
+  game.perf = governor.stats;
+  game.perfGovernor = governor;
 
   const urlParams = new URLSearchParams(window.location.search);
   {
@@ -243,7 +259,10 @@ async function boot() {
     if (hintJump) hintJump.style.display = v === 'simple' ? 'none' : '';
     return v;
   };
-  applyKeyScheme(settings.keyScheme);
+  const touchRun = document.body.classList.contains('is-touch');
+  // #10: touch runs are always classic (stick-up must aim, not jump); saved desktop preference untouched
+  applyKeyScheme(touchRun ? 'classic' : settings.keyScheme);
+  if (btnKeys && touchRun) btnKeys.style.display = 'none';
   if (btnKeys) {
     btnKeys.addEventListener('click', () => {
       const v = applyKeyScheme(game.input.keyScheme === 'simple' ? 'classic' : 'simple');
@@ -327,6 +346,7 @@ async function boot() {
   function frame(ts) {
     const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
     lastTs = ts;
+    governor.sample(ts);
 
     let ok = false;
     try {

@@ -6,6 +6,13 @@ import { STAGE_ENV_STORIES, SISTER_LORE, getTotalSisterNotesCount } from './envN
 import { startComicCutscene } from './narrative.js';
 import { STAGE_DEF_MAP } from '../stages/index.js';
 import { drawRouteIcon } from './routes.js';
+import { isTouchFont } from '../render/fontScale.js';
+
+// 触屏字号放大后，文字按容器宽度压缩（桌面不传 maxWidth，渲染不变）
+function ft(ctx, text, x, y, maxW) {
+  if (isTouchFont()) ctx.fillText(text, x, y, maxW);
+  else ctx.fillText(text, x, y);
+}
 
 // W6-M6 S9: 5 tabs, equal width (5 x 140 + 4 x 10 gap = 740, x 110..850)
 const CODEX_TABS = [
@@ -262,10 +269,10 @@ export function renderCodexOverlay(ctx, game) {
       ctx.fillStyle = seen ? '#ffffff' : '#6c7a89';
       ctx.font = '700 13px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(seen ? `${en.name} (击杀 ${savedKills[en.id] || 0})` : '??? (未遭遇)', bx + 60, by + 28);
+      ft(ctx, seen ? `${en.name} (击杀 ${savedKills[en.id] || 0})` : '??? (未遭遇)', bx + 60, by + 28, 160);
       ctx.fillStyle = '#9bb2c8';
       ctx.font = '400 11px "Microsoft YaHei", sans-serif';
-      ctx.fillText(seen ? en.desc.slice(0, 14) : '探索关卡解锁条目', bx + 60, by + 50);
+      ft(ctx, seen ? en.desc.slice(0, 14) : '探索关卡解锁条目', bx + 60, by + 50, 160);
     }
   } else if (cx.tab === 'fusions') {
     const recipes = Object.values(FUSION_WEAPONS);
@@ -288,10 +295,10 @@ export function renderCodexOverlay(ctx, game) {
       ctx.fillStyle = unlocked ? '#ffd84d' : '#6f7e8e';
       ctx.font = '900 15px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(unlocked ? `${f.cn || f.name} (${f.pair.join(' + ')})` : `未发现融合 (${f.pair.join(' + ')})`, bx + 78, by + 34);
+      ft(ctx, unlocked ? `${f.cn || f.name} (${f.pair.join(' + ')})` : `未发现融合 (${f.pair.join(' + ')})`, bx + 78, by + 34, 250);
       ctx.fillStyle = '#c0d4e6';
       ctx.font = '400 12px "Microsoft YaHei", sans-serif';
-      ctx.fillText(unlocked ? f.sub : (f.isCoating ? '使用舌头吞弹/吞羊后激活主武器蘸液' : '尝试在关卡中同时拾取两把武器'), bx + 78, by + 62);
+      ft(ctx, unlocked ? f.sub : (f.isCoating ? '使用舌头吞弹/吞羊后激活主武器蘸液' : '尝试在关卡中同时拾取两把武器'), bx + 78, by + 62, 250);
     }
   } else if (cx.tab === 'collectibles') {
     for (let i = 0; i < HIDDEN_COLLECTIBLES.length; i++) {
@@ -309,10 +316,10 @@ export function renderCodexOverlay(ctx, game) {
       ctx.fillStyle = found ? '#ffd84d' : '#6f7e8e';
       ctx.font = '700 14px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(found ? `★ ${item.name} (${item.stageId})` : `☆ 隐藏文物 (${item.stageId})`, bx + 16, by + 24);
+      ft(ctx, found ? `★ ${item.name} (${item.stageId})` : `☆ 隐藏文物 (${item.stageId})`, bx + 16, by + 24, 304);
       ctx.fillStyle = '#b4c6d8';
       ctx.font = '400 12px "Microsoft YaHei", sans-serif';
-      ctx.fillText(found ? item.desc : '隐藏在关卡高台或密道中', bx + 16, by + 44);
+      ft(ctx, found ? item.desc : '隐藏在关卡高台或密道中', bx + 16, by + 44, 304);
     }
     // W6-M8: form-secret relics row
     const formFound = FORM_COLLECTIBLES.filter((f) => savedCols.includes(f.id)).length;
@@ -344,10 +351,10 @@ export function renderCodexOverlay(ctx, game) {
       ctx.textAlign = 'left';
       ctx.fillStyle = found ? '#6ee0ff' : '#6f7e8e';
       ctx.font = '700 13px "Microsoft YaHei", sans-serif';
-      ctx.fillText(found ? `★ ${item.name}` : '☆ 变身秘宝', bx + 54, by + 22);
+      ft(ctx, found ? `★ ${item.name}` : '☆ 变身秘宝', bx + 54, by + 22, 168);
       ctx.fillStyle = '#b4c6d8';
       ctx.font = '400 11px "Microsoft YaHei", sans-serif';
-      ctx.fillText(found ? `(${item.stageId})` : '需要变身才能进入的秘密房间', bx + 54, by + 40);
+      ft(ctx, found ? `(${item.stageId})` : '需要变身才能进入的秘密房间', bx + 54, by + 40, 168);
     }
   } else if (cx.tab === 'routes') {
     ROUTE_CODEX_STAGES.forEach((st, i) => {
@@ -377,10 +384,10 @@ export function renderCodexOverlay(ctx, game) {
         ctx.fillStyle = done ? col : '#6c7a89';
         ctx.font = '700 14px "Microsoft YaHei", sans-serif';
         ctx.textAlign = 'left';
-        ctx.fillText(`路线 ${k}：${done ? (meta?.name || '???') : '???'}`, bx + 60, by + 38);
+        ft(ctx, `路线 ${k}：${done ? (meta?.name || '???') : '???'}`, bx + 60, by + 38, 268);
         ctx.fillStyle = '#9bb2c8';
         ctx.font = '400 11px "Microsoft YaHei", sans-serif';
-        ctx.fillText(done ? '已探索' : '未探索 · 通关该路线解锁', bx + 60, by + 56);
+        ft(ctx, done ? '已探索' : '未探索 · 通关该路线解锁', bx + 60, by + 56, 268);
       });
     });
     // W6-M8: hidden zones found
@@ -392,8 +399,14 @@ export function renderCodexOverlay(ctx, game) {
     }
     ctx.fillStyle = hzFound >= 3 ? '#9fe6ff' : '#8fa3b8';
     ctx.font = '700 14px "Microsoft YaHei", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`隐藏区 ${Math.min(3, hzFound)}/3`, 126, 430);
+    if (isTouchFont()) {
+      // 触屏：与最后一行路线框重叠，改放到该行标题右侧空白处
+      ctx.textAlign = 'right';
+      ctx.fillText(`隐藏区 ${Math.min(3, hzFound)}/3`, 462, 402);
+    } else {
+      ctx.textAlign = 'left';
+      ctx.fillText(`隐藏区 ${Math.min(3, hzFound)}/3`, 126, 430);
+    }
   } else if (cx.tab === 'sisters') {
     const savedNotes = Array.isArray(game.save?.codex?.sisterNotes) ? game.save.codex.sisterNotes : [];
     const totalNotes = getTotalSisterNotesCount();
@@ -414,11 +427,12 @@ export function renderCodexOverlay(ctx, game) {
     ctx.fillText(
       `青蛙妹妹「${SISTER_LORE.frogSister}」与山羊姐姐「${SISTER_LORE.goatSister}」：虽然经常打闹吵嘴，最后发现她们还是离不开的好姐妹，未来的路还是一起走。`,
       134,
-      173
+      173,
+      isTouchFont() ? 700 : undefined
     );
     ctx.fillStyle = '#ffd84d';
     ctx.font = '700 11px "Microsoft YaHei", Consolas, sans-serif';
-    ctx.fillText(`已发现姐妹彩蛋 ${savedNotes.length}/${totalNotes}  ·  已打爆大屏幕 ${smashed} 台`, 134, 192);
+    ft(ctx, `已发现姐妹彩蛋 ${savedNotes.length}/${totalNotes}  ·  已打爆大屏幕 ${smashed} 台`, 134, 192, 700);
 
     // 8 Stage Sister Memory Cards (2x4)
     for (let i = 0; i < SISTER_STAGE_META.length; i++) {
@@ -441,14 +455,14 @@ export function renderCodexOverlay(ctx, game) {
       ctx.fillStyle = hasAny ? '#ffb8ec' : '#7b8a9b';
       ctx.font = '700 12px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'left';
-      ctx.fillText(`${meta.label} (${foundEntries.length}/${allEntries.length})`, bx + 10, by + 19);
+      ft(ctx, `${meta.label} (${foundEntries.length}/${allEntries.length})`, bx + 10, by + 19, 334);
 
       const preview = hasAny
         ? (foundEntries[foundEntries.length - 1].sisterNote || '').slice(0, 26)
         : '??? · 前往对应关卡探索路牌或打碎大屏幕';
       ctx.fillStyle = hasAny ? '#e4d6f5' : '#677483';
       ctx.font = '400 11px "Microsoft YaHei", sans-serif';
-      ctx.fillText(preview, bx + 10, by + 39);
+      ft(ctx, preview, bx + 10, by + 39, 334);
     }
 
     // Bottom button: Replay Intro Comic

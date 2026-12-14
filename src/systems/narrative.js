@@ -5,6 +5,7 @@
 // Supports optional full-bleed pixel-comic artwork via panel.artKey (graceful fallback to sprite).
 
 import { VIEW_WIDTH, VIEW_HEIGHT } from '../constants.js';
+import { isTouchFont } from '../render/fontScale.js';
 
 export const COMIC_ART_SLOTS = {
   intro: ['comicIntro1', 'comicIntro2', 'comicIntro3', 'comicIntro4'],
@@ -283,12 +284,12 @@ export function renderComicCutscene(ctx, game) {
     ctx.fillStyle = '#161616';
     ctx.font = '700 12px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
-    drawWrappedBubbleText(ctx, p.text, x + pw / 2, bubbleY + 21, pw - 36, 17);
+    drawWrappedBubbleText(ctx, isTouchFont() ? p.text.replace('可按 [G] 递出', '可点【献草】递出') : p.text, x + pw / 2, bubbleY + 21, pw - 36, 17);
   }
 
   ctx.fillStyle = '#b8ff6b';
   ctx.font = '700 14px "Microsoft YaHei", Consolas, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('按 Enter / 空格 / 点击 继续下一章', VIEW_WIDTH / 2, VIEW_HEIGHT - 22);
+  ctx.fillText(isTouchFont() ? '点击屏幕 继续下一章' : '按 Enter / 空格 / 点击 继续下一章', VIEW_WIDTH / 2, VIEW_HEIGHT - 22);
   ctx.restore();
 }

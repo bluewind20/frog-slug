@@ -18,6 +18,7 @@ export class InputManager {
     this.mouseX = -1;
     this.mouseY = -1;
     this.usingMouseAim = false;
+    this._lastTouchDown = 0;
     this.keyScheme = 'classic'; // 'classic' | 'simple'
 
     this._onKeyDown = (e) => {
@@ -73,7 +74,10 @@ export class InputManager {
           this.clickCanvasY = pt.y;
         }
         this.mouseDownLeft = true;
-        this.usingMouseAim = true;
+        // #1: compat mouse events synthesized from a touch must not switch to mouse aim
+        const fromTouch = (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) ||
+          (this._lastTouchDown && performance.now() - this._lastTouchDown < 800);
+        if (!fromTouch) this.usingMouseAim = true;
       } else if (e.button === 1) {
         e.preventDefault();
         if (!this.mouseDownMiddle) this.mouseJustMiddle = true;
@@ -124,7 +128,8 @@ export class InputManager {
     document.body.appendChild(base);
 
     const sync = () => {
-      const want = new Set(btnPtrs.values());
+      const want = new Set();
+      for (const v of btnPtrs.values()) for (const c of v.split(' ')) want.add(c);
       if (stick) for (const d of stick.dirs) want.add(d);
       for (const c of [...this._touchHeld]) {
         if (!want.has(c)) {
@@ -138,6 +143,7 @@ export class InputManager {
           this._touchHeld.add(c);
           if (!this.down.has(c)) this.justPressed.add(c);
           this.down.add(c);
+          if (c === 'KeyJ' || c.startsWith('Arrow')) this.usingMouseAim = false;
         }
       }
     };
@@ -171,6 +177,7 @@ export class InputManager {
     };
 
     const onDown = (e) => {
+      if (e.pointerType === 'touch' || e.pointerType === 'pen') this._lastTouchDown = performance.now();
       const code = codeAt(e.clientX, e.clientY);
       if (code) {
         e.preventDefault();

@@ -54,6 +54,11 @@
           <button data-key="KeyE" class="tbtn act slug">载具</button>
           <button data-key="KeyF" class="tbtn act ram">冲撞</button>
           <button data-key="KeyL" class="tbtn act bomb">手雷</button>
+          <button data-key="KeyK KeyJ" class="tbtn act combo" aria-label="跳加射">跳+射</button>
+        </div>
+        <div class="trow ctx">
+          <button data-key="KeyI" class="tbtn act croak" id="tbtn-croak">呱</button>
+          <button data-key="KeyG" class="tbtn act grass" id="tbtn-grass">献草</button>
         </div>
         <div class="trow big">
           <button data-key="KeyK" class="tbtn act jump">跳</button>
@@ -75,12 +80,17 @@
   <script>
     // dist build only: build_web.py flips SW_DIST to true. Source root never registers (no sw.js, no 404 noise).
     var SW_DIST = true;
+    // Whether this device uses the @m image set is decided ONLY by useMobileAssets() in src/assets.js
+    // (exposed as window.useMobileAssets); the SW precaches the matching set via ?m=1 / ?m=0.
+    function swMobile() {
+      return typeof window.useMobileAssets === 'function' ? !!window.useMobileAssets() : false;
+    }
     if (SW_DIST && 'serviceWorker' in navigator && location.protocol !== 'file:') {
       window.addEventListener('load', function () {
         // deferred so rapid reloads (tests) don't abort the probe mid-flight
         setTimeout(function () {
           fetch('./sw.js', { cache: 'no-store' })
-            .then(function (r) { if (r.ok) return navigator.serviceWorker.register('./sw.js'); })
+            .then(function (r) { if (r.ok) return navigator.serviceWorker.register('./sw.js' + (swMobile() ? '?m=1' : '?m=0')); })
             .catch(function () {});
         }, 1500);
       });

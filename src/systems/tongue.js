@@ -315,7 +315,7 @@ export function updateTongue(game, dt) {
       && !(game.banner && game.banner.major && game.banner.timer > 0)) {
       t.tutorialShown = true;
       try { localStorage.setItem(TONGUE_CFG.TUTORIAL_KEY, '1'); } catch {}
-      game.showBanner('TONGUE GRAPPLE!', '按 Q/U 吞弹、吞羊或钩挂点荡索！', '#ff8ce6', 2.4);
+      game.showBanner('TONGUE GRAPPLE!', game.input?.touchMode ? '点【舌】吞弹、吞羊或钩挂点荡索！' : '按 Q/U 吞弹、吞羊或钩挂点荡索！', '#ff8ce6', 2.4);
     }
   }
 

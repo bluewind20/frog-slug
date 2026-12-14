@@ -54,6 +54,8 @@ export function getComboMultiplier(combo) {
 
 export function getAssistMultiplier(game) {
   let mult = 1.0;
+  // 触屏没有精确瞄准手段，自瞄/连射不扣分
+  if (game.input?.touchMode) return mult;
   if (game.autoAim) mult *= SCORING_CFG.AUTO_AIM_MULT;
   if (game.autoFire) mult *= SCORING_CFG.AUTO_FIRE_MULT;
   return mult;
