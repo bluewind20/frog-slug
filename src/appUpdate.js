@@ -60,7 +60,13 @@ export function installUpdateButton(panel, beforeClick) {
   if ('serviceWorker' in navigator) {
     // 页面已被旧 SW 控制，又装好了新 SW → 新版本已在后台就绪
     const hadController = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) markFresh(); });
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return;
+      // 新版本已在后台装好：停在标题页时直接刷新（不打断战斗），否则高亮按钮提示
+      const g = window.__FROG_SLUG__;
+      if (g && g.state === 'title' && !document.getElementById('touch-menu')?.classList.contains('open')) location.reload();
+      else markFresh();
+    });
   }
   panel.appendChild(b);
   return b;

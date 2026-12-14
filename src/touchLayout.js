@@ -3,7 +3,7 @@
 import { canOfferGrassToEmperor } from './systems/narrative.js';
 import { hasAbility } from './systems/frogAbilities.js';
 import { IS_TOUCH_DEV } from './touchDetect.js';
-import { installUpdateButton } from './appUpdate.js';
+import { installUpdateButton, currentCacheVersion } from './appUpdate.js';
 
 const TOUCH_DEFAULTS_KEY = 'frogslug_touch_defaults_v1';
 const BATTLE_STATES = new Set(['playing', 'paused']);
@@ -93,15 +93,13 @@ export function initTouchLayout() {
     if (grassBtn) grassBtn.classList.toggle('show', grassOn);
   }, 100);
 
-  // First touch: try fullscreen + landscape lock, once, silently.
-  let tried = false;
-  const tryOnce = () => {
-    if (tried) return;
-    tried = true;
-    window.removeEventListener('pointerdown', tryOnce, true);
-    window.removeEventListener('touchstart', tryOnce, true);
+  // 全屏：首次触摸自动进；被系统/返回手势退出后，下次触摸再进；菜单里手动“退出全屏”后不再自动进。
+  let userExited = false;
+  const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
+  const enterFs = () => {
     try {
-      const p = document.documentElement.requestFullscreen?.();
+      const el = document.documentElement;
+      const p = (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' });
       if (p && p.catch) p.catch(() => {});
     } catch (e) { /* ignore */ }
     try {
@@ -109,6 +107,44 @@ export function initTouchLayout() {
       if (p && p.catch) p.catch(() => {});
     } catch (e) { /* ignore */ }
   };
-  window.addEventListener('pointerdown', tryOnce, true);
-  window.addEventListener('touchstart', tryOnce, true);
+  const autoFs = () => { if (!userExited && !isFs()) enterFs(); };
+  window.addEventListener('pointerdown', autoFs, true);
+  window.addEventListener('touchstart', autoFs, true);
+
+  if (panel) {
+    const fb = document.createElement('button');
+    fb.id = 'btn-fullscreen'; fb.type = 'button'; fb.className = 'mini-btn';
+    const label = () => { fb.textContent = isFs() ? '退出全屏' : '全屏'; };
+    fb.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (isFs()) { userExited = true; (document.exitFullscreen || document.webkitExitFullscreen)?.call(document); }
+      else { userExited = false; enterFs(); }
+    });
+    document.addEventListener('fullscreenchange', label);
+    document.addEventListener('webkitfullscreenchange', label);
+    label();
+    panel.appendChild(fb);
+
+    // 诊断行：版本 / 显示模式 / 全屏 / 视口 / 安全区 —— 真机截图即可定位白边、缓存等问题
+    const diag = document.createElement('div');
+    diag.id = 'touch-diag';
+    panel.appendChild(diag);
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;' +
+      'padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);';
+    document.body.appendChild(probe);
+    let ver = '';
+    currentCacheVersion().then((v) => { ver = v; });
+    const mode = () => ['fullscreen', 'standalone', 'minimal-ui', 'browser'].find((m) => matchMedia(`(display-mode: ${m})`).matches) || '?';
+    const fill = () => {
+      const cs = getComputedStyle(probe);
+      const sa = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map((x) => parseInt(x, 10) || 0).join('/');
+      const vv = window.visualViewport;
+      diag.textContent = `版本 ${ver || '无缓存'} · ${mode()} · 全屏:${isFs() ? '是' : '否'} · ` +
+        `视口 ${innerWidth}×${innerHeight}${vv ? ` (vv ${Math.round(vv.width)}×${Math.round(vv.height)}+${Math.round(vv.offsetTop)})` : ''} ` +
+        `屏 ${screen.width}×${screen.height} @${devicePixelRatio} · 安全区 ${sa}`;
+    };
+    gear && gear.addEventListener('click', () => setTimeout(fill, 50));
+    fill();
+  }
 }
