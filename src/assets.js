@@ -754,7 +754,11 @@ export async function loadAllAssets(onProgress) {
   await Promise.all(
     entries.map(async ([key, src]) => {
       const logical = mobileMap && mobileMap[src];
-      const img = await loadImage(logical ? src.replace(/\.webp$/, '@m.webp') : src);
+      // @m 失败（例如 SW 按原图包预缓存后设备才被标 lowperf，离线时 @m 不在缓存里）→ 退回原图；
+      // _kx/_ky 按实际像素算，原图得到 1.0，绘制仍正确。
+      const img = logical
+        ? await loadImage(src.replace(/\.webp$/, '@m.webp')).catch(() => loadImage(src))
+        : await loadImage(src);
       if (logical) {
         img._kx = img.naturalWidth / logical[0];
         img._ky = img.naturalHeight / logical[1];
