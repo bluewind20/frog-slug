@@ -150,6 +150,19 @@ export function initTouchLayout() {
     document.body.appendChild(probe);
     let ver = '';
     currentCacheVersion().then((v) => { ver = v; });
+    // iPad audio fix: real-device check of unlock state / sample rate / output buffer / announcer format
+    const audioDiag = () => {
+      try {
+        const a = window.__FROG_SLUG__ && window.__FROG_SLUG__.audio;
+        if (!a) return '';
+        const c = a.ctx;
+        const ms = (x) => (x ? Math.round(x * 1000) : '?');
+        const voices = Object.values(a._voiceLoadedFrom || {});
+        const mp3 = voices.filter((u) => u.endsWith('.mp3')).length;
+        return c ? ` · 声音 ${c.state} ${c.sampleRate}Hz 缓冲${ms(c.baseLatency)}/${ms(c.outputLatency)}ms 播报${mp3}mp3/${voices.length}` +
+          ` 坏${Object.keys(a._voiceBad || {}).length} 复音峰${a.sfxPeak || 0}` : ' · 声音 未创建';
+      } catch (e) { return ''; }
+    };
     const mode = () => ['fullscreen', 'standalone', 'minimal-ui', 'browser'].find((m) => matchMedia(`(display-mode: ${m})`).matches) || '?';
     const fill = () => {
       const cs = getComputedStyle(probe);
@@ -157,7 +170,7 @@ export function initTouchLayout() {
       const vv = window.visualViewport;
       diag.textContent = `版本 ${ver || '无缓存'} · ${mode()} · 全屏:${isFs() ? '是' : '否'} · ` +
         `视口 ${innerWidth}×${innerHeight}${vv ? ` (vv ${Math.round(vv.width)}×${Math.round(vv.height)}+${Math.round(vv.offsetTop)})` : ''} ` +
-        `屏 ${screen.width}×${screen.height} @${devicePixelRatio} · 安全区 ${sa}`;
+        `屏 ${screen.width}×${screen.height} @${devicePixelRatio} · 安全区 ${sa}` + audioDiag();
     };
     gear && gear.addEventListener('click', () => setTimeout(fill, 50));
     fill();

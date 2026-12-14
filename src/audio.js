@@ -7,6 +7,26 @@
 //     plus Biome Signature Instruments
 //   - 10 full 64-step (4-bar A+B) compositions for all 8 Biomes + Boss + Final Boss
 
+import { IS_TOUCH_DEV } from './touchDetect.js';
+
+// iPhone / iPad (iPadOS 13+ reports a Macintosh UA but has multi-touch).
+const _nav = typeof navigator !== 'undefined' ? navigator : {};
+const _ua = _nav.userAgent || '';
+export const IS_IOS = /iPad|iPhone|iPod/.test(_ua) || (/Macintosh/.test(_ua) && (_nav.maxTouchPoints || 0) > 1);
+// Touch / iOS devices get the mobile audio profile: larger output buffer (latencyHint 'playback'),
+// deeper BGM lookahead, SFX polyphony cap, gesture unlock + interruption recovery, mp3 announcer.
+// Desktop behaviour is unchanged.
+export const MOBILE_AUDIO = IS_TOUCH_DEV || IS_IOS;
+// iOS only grants audio activation on these (touchstart / pointerdown are not reliable there).
+const UNLOCK_EVENTS = ['touchend', 'pointerup', 'click', 'keydown'];
+
+function canPlayOggOpus() {
+  try {
+    const a = document.createElement('audio');
+    return !!(a.canPlayType && a.canPlayType('audio/ogg; codecs="opus"'));
+  } catch (e) { return false; }
+}
+
 const NOTE_FREQ = {
   A1: 55.00, Bb1: 58.27, B1: 61.74,
   C2: 65.41, Cs2: 69.30, D2: 73.42, Eb2: 77.78, E2: 82.41, F2: 87.31, Fs2: 92.50, G2: 98.00, Ab2: 103.83, A2: 110.00, Bb2: 116.54, B2: 123.47,
@@ -435,13 +455,97 @@ export class ArcadeAudio {
     this._voiceSrc = null;
     this._voiceLastAt = -1e9;
     this._voiceLastPrio = 0;
+    this._voiceLoadedFrom = {};
+
+    // iPad audio fix: mobile profile
+    this.mobileProfile = MOBILE_AUDIO;
+    this.ctxOptions = null;
+    this.bgmLookahead = MOBILE_AUDIO ? 0.35 : 0.14; // s; survives >200 ms main-thread stalls on mobile
+    this.sfxMaxVoices = MOBILE_AUDIO ? 12 : Infinity;
+    this._sfxVoices = [];
+    this.sfxPeak = 0;
+    this.sfxStolen = 0;
+    this.unlockCount = 0;
+    this._unlockOn = false;
+    this._unlockFn = null;
+    this._voiceFormat = (MOBILE_AUDIO || (typeof document !== 'undefined' && !canPlayOggOpus())) ? 'mp3' : 'ogg';
+    if (MOBILE_AUDIO && typeof document !== 'undefined') this.installUnlock();
+  }
+
+  // ---------- iOS / touch unlock ----------
+  // Listeners stay on (capture phase) until the context is really 'running'; re-armed after
+  // iOS suspends / interrupts the context (backgrounding, calls, Siri, other apps' audio).
+  installUnlock() {
+    if (typeof document === 'undefined') return;
+    if (!this._unlockFn) {
+      this._unlockFn = () => this._unlockFromGesture();
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible' || !this.ctx) return;
+        this._tryResume();
+        if (this.ctx.state !== 'running') this.installUnlock();
+      });
+    }
+    if (this._unlockOn) return;
+    this._unlockOn = true;
+    this.unlockArms = (this.unlockArms || 0) + 1;
+    for (const ev of UNLOCK_EVENTS) document.addEventListener(ev, this._unlockFn, { capture: true, passive: true });
+  }
+
+  _removeUnlock() {
+    if (!this._unlockOn || typeof document === 'undefined') return;
+    this._unlockOn = false;
+    for (const ev of UNLOCK_EVENTS) document.removeEventListener(ev, this._unlockFn, { capture: true, passive: true });
+  }
+
+  _tryResume() {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+    try {
+      const pr = ctx.resume();
+      if (pr && pr.then) pr.then(() => { if (ctx.state === 'running') this._removeUnlock(); }, () => {});
+    } catch (e) { /* ignore */ }
+  }
+
+  // Must run synchronously inside the gesture handler.
+  _unlockFromGesture() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.unlockCount += 1;
+    this._tryResume();
+    try { // a 1-sample silent buffer is what actually opens the iOS output
+      const b = ctx.createBuffer(1, 1, ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = b;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch (e) { /* ignore */ }
+    if (ctx.state === 'running') this._removeUnlock();
+  }
+
+  _onCtxState() {
+    const st = this.ctx && this.ctx.state;
+    if (st === 'running') this._removeUnlock();
+    else if (st && st !== 'closed') this.installUnlock(); // 'suspended' or iOS 'interrupted'
   }
 
   ensureContext() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
-      this.ctx = new AudioCtx();
+      if (MOBILE_AUDIO) {
+        // iOS 17+: 'playback' session plays through the silent switch / Control Center silent mode
+        try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* ignore */ }
+        this.ctxOptions = { latencyHint: 'playback' };
+      }
+      try {
+        this.ctx = this.ctxOptions ? new AudioCtx(this.ctxOptions) : new AudioCtx();
+      } catch (e) {
+        this.ctxOptions = null;
+        this.ctx = new AudioCtx();
+      }
+      if (MOBILE_AUDIO) {
+        try { this.ctx.addEventListener('statechange', () => this._onCtxState()); } catch (e) { /* ignore */ }
+      }
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.muted ? 0 : 0.68;
@@ -494,9 +598,12 @@ export class ArcadeAudio {
       this.noiseBuffer = this._createNoiseBuffer(1.2);
       this.driveCurve = this._createDriveCurve(28);
       this._preloadVoices();
+      // mobile: fetch + decode the announcer as soon as audio is unlocked, so the first line is a
+      // recording rather than the TTS fallback (manifest was otherwise only loaded on first announce())
+      if (MOBILE_AUDIO) this._loadVoiceManifest();
     }
-    if (this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+    if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+      this._tryResume();
     }
     return this.ctx;
   }
@@ -554,17 +661,42 @@ export class ArcadeAudio {
     const ctx = this.ctx;
     const man = this._voiceManifest;
     if (!ctx || !man) return;
-    for (const key of Object.keys(man)) {
-      const url = man[key];
-      if (!url || this._voiceBuffers[key] || this._voiceBuffers['_loading_' + key] || this._voiceBad[key]) continue;
-      this._voiceBuffers['_loading_' + key] = true;
-      try {
-        fetch(url).then((r) => { if (!r.ok) throw new Error('http'); return r.arrayBuffer(); })
-          .then((ab) => ctx.decodeAudioData(ab))
-          .then((buf) => { this._voiceBuffers[key] = buf; })
-          .catch(() => { this._voiceBad[key] = true; });
-      } catch (e) { this._voiceBad[key] = true; }
-    }
+    for (const key of Object.keys(man)) this._loadVoice(key);
+  }
+
+  // Candidate URLs for a line: manifest lists .ogg (Opus); every .ogg has an .mp3 twin
+  // (scripts/convert_voice_mp3.py). Mobile / no-Ogg browsers try mp3 first; either way a
+  // failed decode falls through to the other format before giving up (-> TTS / synth).
+  _voiceUrls(key) {
+    const url = this._voiceManifest && this._voiceManifest[key];
+    if (!url) return [];
+    if (!/\.ogg$/i.test(url)) return [url];
+    const alt = url.replace(/\.ogg$/i, '.mp3');
+    return this._voiceFormat === 'mp3' ? [alt, url] : [url, alt];
+  }
+
+  _decodeUrl(url) {
+    const ctx = this.ctx;
+    return fetch(url).then((r) => { if (!r.ok) throw new Error('http ' + r.status); return r.arrayBuffer(); })
+      .then((ab) => new Promise((res, rej) => {
+        // callback form too: old webkitAudioContext has no promise-returning decodeAudioData
+        const pr = ctx.decodeAudioData(ab, res, rej);
+        if (pr && pr.then) pr.then(res, rej);
+      }));
+  }
+
+  _loadVoice(key) {
+    if (!this.ctx || this._voiceBuffers[key] || this._voiceBuffers['_loading_' + key] || this._voiceBad[key]) return;
+    const urls = this._voiceUrls(key);
+    if (!urls.length) return;
+    this._voiceBuffers['_loading_' + key] = true;
+    const tryAt = (i) => {
+      if (i >= urls.length) { this._voiceBad[key] = true; return; }
+      let pr;
+      try { pr = this._decodeUrl(urls[i]); } catch (e) { tryAt(i + 1); return; }
+      pr.then((buf) => { this._voiceBuffers[key] = buf; this._voiceLoadedFrom[key] = urls[i]; }, () => tryAt(i + 1));
+    };
+    tryAt(0);
   }
 
   _playVoiceFile(key) {
@@ -584,15 +716,7 @@ export class ArcadeAudio {
     };
     if (this._voiceBuffers[key]) { play(this._voiceBuffers[key]); return true; }
     // Not cached yet: fetch in the background, fall back for this call.
-    if (!this._voiceBuffers['_loading_' + key]) {
-      this._voiceBuffers['_loading_' + key] = true;
-      try {
-        fetch(url).then((r) => { if (!r.ok) throw new Error('http'); return r.arrayBuffer(); })
-          .then((ab) => ctx.decodeAudioData(ab))
-          .then((buf) => { this._voiceBuffers[key] = buf; })
-          .catch(() => { this._voiceBad[key] = true; });
-      } catch (e) { this._voiceBad[key] = true; }
-    }
+    this._loadVoice(key);
     return false;
   }
 
@@ -969,6 +1093,37 @@ export class ArcadeAudio {
     g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     src.connect(filter); filter.connect(g); g.connect(dest);
     src.start(t); src.stop(t + dur + 0.02);
+    return { g, src, end: t + dur + 0.02 };
+  }
+
+  // SFX polyphony: every SFX voice registers here. Over the cap (mobile: 12) the oldest voice is
+  // stolen with a 10 ms fade, so bursts never pile up dozens of live sources on the audio thread.
+  _sfxTrack(end, g, srcs) {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const v = this._sfxVoices;
+    let w = 0;
+    for (let i = 0; i < v.length; i++) if (v[i].end > now) v[w++] = v[i];
+    v.length = w;
+    while (v.length >= this.sfxMaxVoices) {
+      const old = v.shift();
+      this.sfxStolen += 1;
+      try {
+        old.g.gain.cancelScheduledValues(now);
+        old.g.gain.setValueAtTime(old.g.gain.value, now);
+        old.g.gain.linearRampToValueAtTime(0, now + 0.01);
+      } catch (e) { /* ignore */ }
+      for (const s of old.srcs) { try { s.stop(now + 0.012); } catch (e) { /* ignore */ } }
+    }
+    v.push({ end, g, srcs });
+    if (v.length > this.sfxPeak) this.sfxPeak = v.length;
+  }
+
+  sfxLive() {
+    if (!this.ctx) return 0;
+    const now = this.ctx.currentTime;
+    return this._sfxVoices.filter((x) => x.end > now).length;
   }
 
   // ==================== PRECISION LOOKAHEAD BGM SEQUENCER ====================
@@ -1010,7 +1165,7 @@ export class ArcadeAudio {
         this.nextStepTime = this.ctx.currentTime + 0.04;
       }
 
-      const lookahead = this.ctx.currentTime + 0.14;
+      const lookahead = this.ctx.currentTime + this.bgmLookahead;
       while (this.nextStepTime < lookahead) {
         const st = this.currentStep % song.steps;
         const t = this.nextStepTime;
@@ -1111,12 +1266,14 @@ export class ArcadeAudio {
     }
     g.connect(dest || this.sfxGain);
     osc.start(t); osc.stop(t + dur + 0.025);
+    if (!dest || dest === this.sfxGain) this._sfxTrack(t + dur + 0.025, g, [osc]);
   }
 
   _playNoise(dur, filterFreq = 1200, filterType = 'bandpass', gainVal = 0.35, delay = 0, q = 1.0, dest = null) {
     const ctx = this.ensureContext();
     if (!ctx || this.muted || !this.noiseBuffer) return;
-    this._scheduleNoise(ctx.currentTime + delay, dur, filterFreq, filterType, gainVal, q, dest || this.sfxGain);
+    const n = this._scheduleNoise(ctx.currentTime + delay, dur, filterFreq, filterType, gainVal, q, dest || this.sfxGain);
+    if (!dest || dest === this.sfxGain) this._sfxTrack(n.end, n.g, [n.src]);
   }
 
   // ==================== W4-M2: ARCADE WEIGHT LAYER ====================
@@ -1433,6 +1590,7 @@ export class ArcadeAudio {
       out.connect(this.sfxGain);
       osc.start(t); lfo.start(t);
       osc.stop(t + dur + 0.03); lfo.stop(t + dur + 0.03);
+      this._sfxTrack(t + dur + 0.03, out, [osc, lfo]);
     });
     this._mark('bleat_' + kind);
     if (!this.bleatLog) this.bleatLog = [];
