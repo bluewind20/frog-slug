@@ -1,0 +1,156 @@
+import { GROUND_Y } from '../constants.js';
+
+export default {
+  id: 'desert',
+  length: 9200,
+  parTime: 215,
+  slugX: 960,
+  bunkerSpawn: 'pyro',
+  specialMedal: { id: 'spit_boss', desc: '用吞弹反吐给蝎王最后一击' },
+  weaponWeights: { F: 3, L: 3, C: 2, S: 1, H: 1, R: 1, G: 1 },
+  segment: { type: 'worm_chase', fromX: 6100, toX: 7700 },
+  platforms: [
+    { x: 360, y: 375, w: 145, style: 'sandstone' },
+    { x: 550, y: 295, w: 175, style: 'sandstone' },
+    { x: 780, y: 220, w: 170, style: 'sandstone' },
+    { x: 1320, y: 360, w: 170, style: 'sandstone' },
+    { x: 1560, y: 220, w: 205, style: 'sandstone' },
+    { x: 1820, y: 195, w: 195, style: 'sandstone' },
+    { x: 2080, y: 210, w: 180, style: 'sandstone' },
+    { x: 2240, y: 350, w: 190, style: 'wood' },
+    { x: 2660, y: 270, w: 210, style: 'sandstone' },
+    { x: 3040, y: 350, w: 175, style: 'sandstone' },
+    { x: 3760, y: 365, w: 180, style: 'wood' },
+    { x: 4040, y: 260, w: 220, style: 'sandstone' },
+    { x: 4420, y: 360, w: 165, style: 'wood' },
+    { x: 5060, y: 340, w: 185, style: 'sandstone' },
+    { x: 5380, y: 250, w: 210, style: 'sandstone' },
+    { x: 6180, y: 355, w: 175, style: 'sandstone' },
+    { x: 6560, y: 270, w: 215, style: 'sandstone' },
+    { x: 7160, y: 350, w: 195, style: 'wood' },
+    { x: 7740, y: 275, w: 195, style: 'sandstone' },
+    { x: 8300, y: 345, w: 170, style: 'sandstone' },
+    { x: 8590, y: 275, w: 180, style: 'sandstone' },
+  ],
+  anchors: [
+    { x: 960, y: 165 },
+    { x: 1950, y: 125 },
+    { x: 2020, y: 175 },
+    { x: 3420, y: 170 },
+    { x: 4860, y: 170 },
+    { x: 6420, y: 175 },
+    { x: 8460, y: 180 },
+  ],
+  hazards: [
+    { kind: 'quicksand', x: 780, w: 160 },
+    { kind: 'quicksand', x: 2060, w: 170 },
+    { kind: 'quicksand', x: 3520, w: 165 },
+    { kind: 'quicksand', x: 5840, w: 185 },
+    { kind: 'quicksand', x: 7420, w: 170 },
+  ],
+  props: [
+    { kind: 'crate', x: 300, y: GROUND_Y, hp: 3, drop: 'WEAPON' },
+    { kind: 'barrel', x: 680, y: GROUND_Y, hp: 2, drop: null },
+    { kind: 'crate', x: 840, y: 220, hp: 3, drop: 'SHIELD' },
+    { kind: 'crate', x: 1380, y: 360, hp: 3, drop: 'WEAPON' },
+    { kind: 'barrel', x: 1820, y: GROUND_Y, hp: 2, drop: null },
+    { kind: 'crate', x: 2310, y: 350, hp: 3, drop: 'MEDKIT' },
+    { kind: 'crate', x: 1900, y: 195, hp: 3, drop: 'OVERDRIVE' },
+    { kind: 'crate', x: 3320, y: GROUND_Y, hp: 3, drop: 'WEAPON' },
+    { kind: 'secret_wall', x: 3420, y: GROUND_Y, hp: 5, w: 44, h: 110, drops: ['WEAPON', 'OVERDRIVE'], label: '发现沙丘密室！+500' },
+    { kind: 'crate', x: 3485, y: GROUND_Y, hp: 2, drop: 'SHIELD' },
+    { kind: 'barrel', x: 3920, y: GROUND_Y, hp: 2, drop: null },
+    { kind: 'crate', x: 4130, y: 260, hp: 3, drop: 'WEAPON' },
+    { kind: 'crate', x: 4840, y: GROUND_Y, hp: 3, drop: 'BOMB' },
+    { kind: 'crate', x: 5470, y: 250, hp: 3, drop: 'WEAPON' },
+    { kind: 'barrel', x: 6020, y: GROUND_Y, hp: 2, drop: null },
+    { kind: 'crate', x: 6640, y: 270, hp: 3, drop: 'MEDKIT' },
+    { kind: 'crate', x: 7810, y: 275, hp: 3, drop: 'OVERDRIVE' },
+    { kind: 'crate', x: 8370, y: 345, hp: 3, drop: 'WEAPON' },
+    { kind: 'cover_wall', x: 1520, y: GROUND_Y, hp: 18, w: 46, h: 58, style: 'sandbag' },
+    { kind: 'cover_wall', x: 4380, y: GROUND_Y, hp: 18, w: 46, h: 58, style: 'stone' },
+    { kind: 'cover_wall', x: 6340, y: GROUND_Y, hp: 18, w: 46, h: 58, style: 'sandbag' },
+    // W6-M7 S4b: sandstone dirt walls (any weapon breaks them; a burrowed beetle drills straight through)
+    { kind: 'dirt_wall', x: 4560, y: GROUND_Y, w: 56, h: 150, hp: 24, m7: true },
+    { kind: 'dirt_wall', x: 7960, y: GROUND_Y, w: 56, h: 150, hp: 24, m7: true },
+    // W6-M5 S4: destructible big props (goat watchtowers, biome style)
+    { kind: 'watchtower', x: 4900, y: GROUND_Y, hp: 10, w: 76, deckY: GROUND_Y - 150, rider: 'pyro', style: 'sandstone', fallDir: 1, shortcut: { w: 130, style: 'wood' } },
+    { kind: 'watchtower', x: 8060, y: GROUND_Y, hp: 10, w: 76, deckY: GROUND_Y - 150, rider: 'pyro', style: 'sandstone', fallDir: -1, drops: ['MEDKIT', 'SHIELD'] },
+  ],
+  // W6-M7 S4b: soft dune above a buried ruin; only a burrowed beetle sinks in. Entry x in [4200,4340], outside lock arenas.
+  vehicleZones: [
+    {
+      id: 'de_ruins', x: 4200, w: 140, entry: 'burrow', requires: 'vehicle:beetle',
+      hint: '需要甲虫钻地车钻进去', m7: true, exitX: 4430, lockCamX: 4000,
+      room: {
+        isolation: { hideStagePlatforms: true, hideStageProps: true, hideStagePows: true, hideStageMidBg: true },
+        theme: { bg: 'bgS4Far', dark: 0.5, tint: 'rgba(110,70,30,0.30)' },
+        spawn: { x: 4060, y: GROUND_Y },
+        exit: { x: 4900, w: 50, kind: 'shaft' },
+        props: [{ kind: 'dirt_wall', x: 4400, y: GROUND_Y, w: 56, h: 150, hp: 999, m7: true }],
+        pows: [{ x: 4560, y: 400, drop: 'WEAPON', m7: true }],
+        coins: [...Array(10).keys()].map((i) => ({ x: 4500 + i * 36, y: 430, m7: true })),
+      },
+    },
+  ],
+  pows: [
+    { x: 630, y: 295, drop: 'WEAPON' },
+    { x: 865, y: 220, drop: 'WEAPON' },
+    { x: 1650, y: 220, drop: 'SHIELD' },
+    { x: 4150, y: 260, drop: 'MEDKIT' },
+    { x: 5480, y: 250, drop: 'OVERDRIVE' },
+    { x: 7820, y: 275, drop: 'WEAPON' },
+  ],
+  // W6-M4 S4: idle skits. Constraints: outside every lock arena [lockCamX, +960] (acts), outside route fork [forkX, mergeX),
+  // >=300px from every setPiece triggerX, before the boss zone.
+  idleSkits: [
+    { id: 'd_skit_graze', x: 1400, kind: 'graze' },
+    { id: 'd_skit_chess', x: 4650, kind: 'chess' },
+  ],
+  // W6-M5 S3a: scripted set-pieces (outside worm_chase segment and lockCamX arenas)
+  setPieces: [
+    { id: 'd_truck', type: 'truck_drop', triggerX: 900, stopX: 1260, count: 3, types: ['pyro', 'rifle', 'charger'] },
+    { id: 'd_tower', type: 'collapse', triggerX: 3900, x: 4230, count: 3, style: 'tower', types: ['rifle', 'bazooka', 'rifle'] },
+    { id: 'd_paradrop', type: 'paradrop', triggerX: 7800, count: 4, types: ['rifle', 'bazooka'], spreadX: 380 },
+  ],
+  // Rhythm variation: Mid-Boss placed in FIRST HALF (act 3 at x=2450)!
+  acts: [
+    {
+      id: 'd_dunes', beat: 'push', triggerX: 320, lockCamX: null,
+      spawns: [['pyro', 640], ['rifle', 680, 295], ['shield', 940], ['bazooka', 840, 220]],
+    },
+    {
+      id: 'd_outpost', beat: 'mini', triggerX: 1560, lockCamX: 1620,
+      spawns: [['turret', 1920], ['pyro', 2060], ['jet', 2180, 195], ['shield', 2320], ['charger', 2400, 0, 1.2]],
+    },
+    {
+      id: 'desert_rest', beat: 'rest', triggerX: 2600, lockCamX: null,
+      spawns: [], supply: ['MEDKIT', 'SHIELD'],
+    },
+    {
+      id: 'd_midboss_early', beat: 'climax', triggerX: 2720, lockCamX: 2780, isMidBossZone: true,
+      bannerTitle: 'MID-BOSS ALERT!!', bannerSub: '沙暴重盾碉堡提前拦截！',
+      spawns: [
+        { type: 'bunker', x: 3560, y: GROUND_Y, isMidBoss: true, midBossHp: 62, midBossName: '沙暴重盾碉堡核心', spawnType: 'pyro' },
+        { type: 'pyro', x: 3280, y: GROUND_Y, delay: 0.7 },
+        { type: 'jet', x: 3380, y: 185, delay: 2.0 },
+      ],
+    },
+    {
+      id: 'd_pyramid_push', beat: 'push', triggerX: 3720, lockCamX: null,
+      spawns: [['pyro', 3980], ['shield', 4160], ['bazooka', 4120, 260], ['jet', 4320, 185], ['charger', 4520]],
+    },
+    {
+      id: 'd_canyon_siege', beat: 'mini', triggerX: 5000, lockCamX: 5060,
+      bannerTitle: 'SANDSTORM SIEGE!', bannerSub: '强风中摧毁沙漠增援炮塔！',
+      spawns: [['bunker', 5860], ['shield', 5280], ['pyro', 5460], ['turret', 5480, 250], ['mech', 5740, 0, 1.4]],
+    },
+    {
+      id: 'd_worm_gauntlet', beat: 'push', triggerX: 6220, lockCamX: null,
+      spawns: [['pyro', 6520], ['jet', 6720, 180], ['charger', 6980], ['mech', 7340], ['bazooka', 7680, 275]],
+    },
+    {
+      id: 'd_boss', beat: 'boss', triggerX: 8240, lockCamX: 8240, isBossZone: true, spawns: [],
+    },
+  ],
+};

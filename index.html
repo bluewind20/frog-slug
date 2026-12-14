@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>FROG SLUG 蛙弹头 — 8大关卡海陆空星际战役</title>
+  <link rel="icon" type="image/x-icon" href="./assets/frog_slug.ico" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <meta name="theme-color" content="#2a241d" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="apple-touch-icon" href="./assets/icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="arcade-shell">
+    <div id="bezel-frame">
+      <div class="bezel-bar top-bar">
+        <span class="badge">NEO-FROG 8-MISSION</span>
+        <span class="title-mini">FROG SLUG · 蛙弹头：8大关卡大战山羊帝国</span>
+        <div class="bar-controls">
+          <button id="btn-autoaim" class="mini-btn" title="智能自动瞄准（开启时战斗得分 ×0.7）">自瞄: 开</button>
+          <button id="btn-hptier" class="mini-btn" title="血量档位：休闲5心+自瞄 / 标准3心 / 街机1心，每次受伤扣一颗心">血量: 标准</button>
+          <button id="btn-keys" class="mini-btn" title="键位方案：经典=↑瞄准/空格K跳；简易=↑也能跳">键位: 经典</button>
+          <button id="btn-autofire" class="mini-btn" title="自动连射（开启时战斗得分 ×0.8，可与自瞄叠乘）">连射: 关</button>
+          <button id="btn-stages" class="mini-btn" title="返回8大关卡选关界面">选关</button>
+          <button id="btn-crt" class="mini-btn" title="切换复古扫描线 CRT 效果">CRT: ON</button>
+          <button id="btn-mute" class="mini-btn" title="静音 / 开启音乐音效 (M)">SFX: ON</button>
+          <button id="btn-pause" class="mini-btn" title="暂停 (P)">PAUSE</button>
+        </div>
+      </div>
+
+      <div id="stage-wrap">
+        <canvas id="game-canvas" width="960" height="540"></canvas>
+        <div id="crt-overlay" class="crt-on" aria-hidden="true"></div>
+      </div>
+
+      <div class="bezel-bar bottom-bar">
+        <div class="key-hints">
+          <span class="hint-cap"><kbd>WASD</kbd> <span id="hint-move">移动/瞄准</span></span>
+          <span class="hint-cap" id="hint-jump"><kbd>空格/K</kbd> 跳</span>
+          <span class="hint-cap"><kbd>左键/J</kbd> 射击</span>
+          <span class="hint-cap"><kbd>右键/L</kbd> 手雷</span>
+          <span class="hint-cap"><kbd>Q</kbd> 舌头</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Mobile / Touch Arcade Controls (visible on touch / narrow screens) -->
+    <div id="touch-controls" aria-label="Touch Controls">
+      <div class="touch-actions">
+        <div class="trow small">
+          <button data-key="KeyU" class="tbtn act tongue">舌</button>
+          <button data-key="KeyE" class="tbtn act slug">载具</button>
+          <button data-key="KeyF" class="tbtn act ram">冲撞</button>
+          <button data-key="KeyL" class="tbtn act bomb">手雷</button>
+        </div>
+        <div class="trow big">
+          <button data-key="KeyK" class="tbtn act jump">跳</button>
+          <button data-key="KeyJ" class="tbtn act fire">射</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- P3a touch UI (only shown under body.is-touch) -->
+  <div id="touch-menu-backdrop"></div>
+  <button id="touch-gear" type="button" aria-label="Settings">⚙</button>
+  <div id="touch-menu"></div>
+  <div id="portrait-hint" aria-hidden="true">
+    <div class="ph-inner"><div class="ph-icon">⟳</div><div class="ph-text">请把手机横过来</div></div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+  <script>
+    // dist build only: build_web.py flips SW_DIST to true. Source root never registers (no sw.js, no 404 noise).
+    var SW_DIST = true;
+    if (SW_DIST && 'serviceWorker' in navigator && location.protocol !== 'file:') {
+      window.addEventListener('load', function () {
+        // deferred so rapid reloads (tests) don't abort the probe mid-flight
+        setTimeout(function () {
+          fetch('./sw.js', { cache: 'no-store' })
+            .then(function (r) { if (r.ok) return navigator.serviceWorker.register('./sw.js'); })
+            .catch(function () {});
+        }, 1500);
+      });
+    }
+  </script>
+</body>
+</html>

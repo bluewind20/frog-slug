@@ -1,0 +1,280 @@
+// Unified streamlined keyboard, mouse-aim, and touch arcade input manager
+import { VIEW_WIDTH, VIEW_HEIGHT } from './constants.js';
+
+export class InputManager {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.down = new Set();
+    this.justPressed = new Set();
+    this.justReleased = new Set();
+    this.mouseDownLeft = false;
+    this.mouseDownMiddle = false;
+    this.mouseDownRight = false;
+    this.mouseJustLeft = false;
+    this.mouseJustMiddle = false;
+    this.mouseJustRight = false;
+    this.clickCanvasX = -1;
+    this.clickCanvasY = -1;
+    this.mouseX = -1;
+    this.mouseY = -1;
+    this.usingMouseAim = false;
+    this.keyScheme = 'classic'; // 'classic' | 'simple'
+
+    this._onKeyDown = (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab', 'F1', 'F2', 'F3', 'F4', 'Backspace'].includes(e.code)) {
+        e.preventDefault();
+      }
+      if (!this.down.has(e.code)) {
+        this.justPressed.add(e.code);
+      }
+      this.down.add(e.code);
+      if (['KeyJ', 'KeyZ', 'KeyA', 'KeyD', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        this.usingMouseAim = false;
+      }
+    };
+
+    this._onKeyUp = (e) => {
+      if (this.down.has(e.code)) {
+        this.justReleased.add(e.code);
+      }
+      this.down.delete(e.code);
+    };
+
+    this._onBlur = () => {
+      this.down.clear();
+      this.mouseDownLeft = false;
+      this.mouseDownMiddle = false;
+      this.mouseDownRight = false;
+    };
+
+    const toCanvasCoords = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        // logical 960x540 coordinates (canvas backing store may be hi-DPI scaled)
+        x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * VIEW_WIDTH,
+        y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * VIEW_HEIGHT,
+      };
+    };
+
+    this._onMouseMove = (e) => {
+      const pt = toCanvasCoords(e);
+      this.mouseX = pt.x;
+      this.mouseY = pt.y;
+    };
+
+    this._onMouseDown = (e) => {
+      const pt = toCanvasCoords(e);
+      this.mouseX = pt.x;
+      this.mouseY = pt.y;
+      if (e.button === 0) {
+        if (!this.mouseDownLeft) {
+          this.mouseJustLeft = true;
+          this.clickCanvasX = pt.x;
+          this.clickCanvasY = pt.y;
+        }
+        this.mouseDownLeft = true;
+        this.usingMouseAim = true;
+      } else if (e.button === 1) {
+        e.preventDefault();
+        if (!this.mouseDownMiddle) this.mouseJustMiddle = true;
+        this.mouseDownMiddle = true;
+      } else if (e.button === 2) {
+        if (!this.mouseDownRight) this.mouseJustRight = true;
+        this.mouseDownRight = true;
+      }
+    };
+
+    this._onMouseUp = (e) => {
+      if (e.button === 0) this.mouseDownLeft = false;
+      if (e.button === 1) this.mouseDownMiddle = false;
+      if (e.button === 2) this.mouseDownRight = false;
+    };
+
+    this._onContextMenu = (e) => e.preventDefault();
+    this._onAuxClick = (e) => { if (e.button === 1) e.preventDefault(); };
+
+    window.addEventListener('keydown', this._onKeyDown, { passive: false });
+    window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('blur', this._onBlur);
+    canvas.addEventListener('mousemove', this._onMouseMove);
+    canvas.addEventListener('mousedown', this._onMouseDown);
+    canvas.addEventListener('auxclick', this._onAuxClick);
+    window.addEventListener('mouseup', this._onMouseUp);
+    canvas.addEventListener('contextmenu', this._onContextMenu);
+
+    this._toCanvas = toCanvasCoords;
+    this.inBattle = false; // set by Game each frame: true while state === 'playing' (tap-confirm disabled)
+    this._initTouchControls();
+  }
+
+  // P3c: true when the touch layout is active (body.is-touch)
+  get touchMode() { return document.body.classList.contains('is-touch'); }
+
+  // PWA P3b: floating left stick + right-hand action buttons, all via pointer events (multi-touch by pointerId).
+  _initTouchControls() {
+    const STICK_R = 50, DEAD = 0.3, SIN22 = 0.383;
+    this._touchHeld = new Set();
+    const btnPtrs = new Map(); // pointerId -> code
+    let stick = null;          // { id, cx, cy, dirs:Set }
+    const base = document.createElement('div');
+    base.id = 'touch-stick-base';
+    const knob = document.createElement('div');
+    knob.id = 'touch-stick-knob';
+    base.appendChild(knob);
+    document.body.appendChild(base);
+
+    const sync = () => {
+      const want = new Set(btnPtrs.values());
+      if (stick) for (const d of stick.dirs) want.add(d);
+      for (const c of [...this._touchHeld]) {
+        if (!want.has(c)) {
+          this._touchHeld.delete(c);
+          if (this.down.has(c)) this.justReleased.add(c);
+          this.down.delete(c);
+        }
+      }
+      for (const c of want) {
+        if (!this._touchHeld.has(c)) {
+          this._touchHeld.add(c);
+          if (!this.down.has(c)) this.justPressed.add(c);
+          this.down.add(c);
+        }
+      }
+    };
+    const codeAt = (x, y) => {
+      const el = document.elementFromPoint(x, y);
+      const b = el && el.closest ? el.closest('#touch-controls [data-key]') : null;
+      return b ? b.getAttribute('data-key') : null;
+    };
+    const isTouchMode = () => document.body.classList.contains('is-touch');
+    const showStick = (on) => { base.style.opacity = on ? '1' : '0'; };
+    const placeStick = (x, y, kx, ky) => {
+      base.style.left = x + 'px';
+      base.style.top = y + 'px';
+      knob.style.transform = `translate(calc(-50% + ${kx}px), calc(-50% + ${ky}px))`;
+    };
+    const updateStick = (x, y) => {
+      let dx = x - stick.cx, dy = y - stick.cy;
+      const len = Math.hypot(dx, dy);
+      stick.moved = Math.max(stick.moved, len);
+      const clamp = Math.min(len, STICK_R);
+      const kx = len > 0 ? dx / len * clamp : 0, ky = len > 0 ? dy / len * clamp : 0;
+      placeStick(stick.cx, stick.cy, kx, ky);
+      const dirs = new Set();
+      if (len / STICK_R >= DEAD) {
+        if (dx / len < -SIN22) dirs.add('ArrowLeft');
+        if (dx / len > SIN22) dirs.add('ArrowRight');
+        if (dy / len < -SIN22) dirs.add('ArrowUp');
+        if (dy / len > SIN22) dirs.add('ArrowDown');
+      }
+      stick.dirs = dirs;
+    };
+
+    const onDown = (e) => {
+      const code = codeAt(e.clientX, e.clientY);
+      if (code) {
+        e.preventDefault();
+        btnPtrs.set(e.pointerId, code);
+        sync();
+        return;
+      }
+      if (!isTouchMode() || stick || e.pointerType === 'mouse') return;
+      if (e.clientX > window.innerWidth * 0.4) return;
+      if (e.target && e.target.closest && e.target.closest('#touch-gear, #touch-menu, #touch-menu-backdrop')) return;
+      e.preventDefault();
+      stick = { id: e.pointerId, cx: e.clientX, cy: e.clientY, dirs: new Set(), t0: performance.now(), moved: 0 };
+      showStick(true);
+      updateStick(e.clientX, e.clientY);
+      sync();
+    };
+    const onMove = (e) => {
+      if (btnPtrs.has(e.pointerId)) {
+        const code = codeAt(e.clientX, e.clientY);
+        if (code) btnPtrs.set(e.pointerId, code); else btnPtrs.delete(e.pointerId);
+        sync();
+      }
+      if (stick && stick.id === e.pointerId) {
+        updateStick(e.clientX, e.clientY);
+        sync();
+      }
+    };
+    const onUp = (e) => {
+      let changed = false;
+      if (btnPtrs.delete(e.pointerId)) changed = true;
+      if (stick && stick.id === e.pointerId) {
+        // P3c: the stick zone swallows the compat mouse events, so a short still tap outside battle
+        // is turned into a canvas click (= confirm / menu tap) here.
+        if (e.type === 'pointerup' && !this.inBattle && stick.moved < 14 && performance.now() - stick.t0 < 450) {
+          const pt = this._toCanvas(e);
+          this.mouseJustLeft = true;
+          this.clickCanvasX = pt.x;
+          this.clickCanvasY = pt.y;
+        }
+        stick = null;
+        showStick(false);
+        changed = true;
+      }
+      if (changed) sync();
+    };
+    document.addEventListener('pointerdown', onDown, { capture: true, passive: false });
+    document.addEventListener('pointermove', onMove, { capture: true });
+    document.addEventListener('pointerup', onUp, { capture: true });
+    document.addEventListener('pointercancel', onUp, { capture: true });
+  }
+
+  anyDown(codes) {
+    for (const c of codes) if (this.down.has(c)) return true;
+    return false;
+  }
+
+  anyPressed(codes) {
+    for (const c of codes) if (this.justPressed.has(c)) return true;
+    return false;
+  }
+
+  get left() { return this.anyDown(['KeyA', 'ArrowLeft']); }
+  get right() { return this.anyDown(['KeyD', 'ArrowRight']); }
+  get leftPressed() { return this.anyPressed(['KeyA', 'ArrowLeft']); }
+  get rightPressed() { return this.anyPressed(['KeyD', 'ArrowRight']); }
+  get up() { return this.anyDown(['KeyW', 'ArrowUp']); }
+  get downKey() { return this.anyDown(['KeyS', 'ArrowDown']); }
+  get downPressed() { return this.anyPressed(['KeyS', 'ArrowDown']); }
+
+  get fireHeld() { return this.anyDown(['KeyJ', 'KeyZ']) || this.mouseDownLeft; }
+  get firePressed() { return this.anyPressed(['KeyJ', 'KeyZ']) || this.mouseJustLeft; }
+
+  // classic: only Space / K / X jump (W / Up aim upward); simple: W / Up Arrow also jump
+  get jumpKeys() {
+    return this.keyScheme === 'simple' ? ['KeyW', 'ArrowUp', 'Space', 'KeyK', 'KeyX'] : ['Space', 'KeyK', 'KeyX'];
+  }
+  get jumpHeld() { return this.anyDown(this.jumpKeys); }
+  get jumpPressed() { return this.anyPressed(this.jumpKeys); }
+
+  get bombPressed() { return this.anyPressed(['KeyL', 'KeyC', 'ShiftLeft', 'ShiftRight']) || this.mouseJustRight; }
+  get tonguePressed() { return this.anyPressed(['KeyU', 'KeyQ']) || this.mouseJustMiddle; }
+  get tongueHeld() { return this.anyDown(['KeyU', 'KeyQ']) || this.mouseDownMiddle; }
+  get croakPressed() { return this.anyPressed(['KeyI']); }
+  get slugTogglePressed() { return this.anyPressed(['KeyE']); }
+  get vehicleRamPressed() { return this.anyPressed(['KeyF']); }
+  get startPressed() { return this.anyPressed(['Enter', 'Space', 'KeyJ', 'KeyZ']); }
+  get pausePressed() { return this.anyPressed(['KeyP', 'Escape']); }
+  get restartPressed() { return this.anyPressed(['KeyR']); }
+  get mutePressed() { return this.anyPressed(['KeyM']); }
+
+  get digitPressed() {
+    for (let i = 1; i <= 8; i++) {
+      if (this.justPressed.has(`Digit${i}`) || this.justPressed.has(`Numpad${i}`)) return i;
+    }
+    return 0;
+  }
+
+  endFrame() {
+    this.justPressed.clear();
+    this.justReleased.clear();
+    this.mouseJustLeft = false;
+    this.mouseJustMiddle = false;
+    this.mouseJustRight = false;
+    this.clickCanvasX = -1;
+    this.clickCanvasY = -1;
+  }
+}

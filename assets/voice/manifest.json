@@ -1,0 +1,19 @@
+{
+ "weapon_H": "./assets/voice/weapon_H.ogg",
+ "weapon_S": "./assets/voice/weapon_S.ogg",
+ "weapon_R": "./assets/voice/weapon_R.ogg",
+ "weapon_L": "./assets/voice/weapon_L.ogg",
+ "weapon_F": "./assets/voice/weapon_F.ogg",
+ "weapon_C": "./assets/voice/weapon_C.ogg",
+ "weapon_G": "./assets/voice/weapon_G.ogg",
+ "fusion": "./assets/voice/fusion.ogg",
+ "fusion_new": "./assets/voice/fusion_new.ogg",
+ "route_A": "./assets/voice/route_A.ogg",
+ "route_B": "./assets/voice/route_B.ogg",
+ "boss": "./assets/voice/boss.ogg",
+ "final_phase": "./assets/voice/final_phase.ogg",
+ "clear": "./assets/voice/clear.ogg",
+ "victory": "./assets/voice/victory.ogg",
+ "continue": "./assets/voice/continue.ogg",
+ "gameover": "./assets/voice/gameover.ogg"
+}
