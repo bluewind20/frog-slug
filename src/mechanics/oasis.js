@@ -20,7 +20,8 @@ export const OASIS_MECH_CFG = {
   HIGH_WATER_Y: GROUND_Y - 46,
   BOSS_FLOOD_Y: GROUND_Y - 64,
   RAFT_DURATION: 20.0,
-  RAFT_SPEED: 78,
+  RAFT_SPEED: 110, // 大荷叶激流漂流推进速度(px/s，原 78 偏慢)
+  RAFT_SPAWN_CD: 2.0, // 荷叶漂流动态刷怪间隔(秒，原 3.0)
   RAFT_WATER_Y: 432,
 };
 
@@ -165,7 +166,7 @@ const oasisMechanic = {
       // Periodic river ambusher spawns (aquatic divers & airborne jets — never ground goats hovering in mid-air!)
       m.raftSpawnCd -= dt;
       if (m.raftSpawnCd <= 0 && game.enemies.length < 5) {
-        m.raftSpawnCd = 3.0;
+        m.raftSpawnCd = OASIS_MECH_CFG.RAFT_SPAWN_CD;
         const spawnJet = game.nextRandom() < 0.55;
         game._spawnEnemy({
           type: spawnJet ? 'jet' : 'diver',

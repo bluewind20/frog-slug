@@ -5,8 +5,21 @@ import { triggerBossCrack, registerBossP3Handler } from './bossController.js';
 import { markSpecialChallenge } from '../systems/scoring.js';
 import { logEvent } from '../systems/setPieces.js';
 import { renderMagmaPillarVfx } from '../render/vfxRenderer.js';
-import { applyWaterToEnemies } from '../systems/frogAbilities.js';
+import { renderShootReticle } from '../render/gamefeelVfx.js';
+import { applyWaterToEnemies, hasAbility, FROG_ABILITIES_CFG } from '../systems/frogAbilities.js';
 import { getBossDrawRect } from './bossParts.js';
+
+const BOSS_P3_SANDSTORM_ALPHA = 0.58; // 沙漠 Boss P3 沙暴背景遮罩透明度（原 0.72）
+const SCORPION_BURROW_TRACK_SEC = 0.60; // 沙漠 Boss P3 潜沙追踪阶段时长(秒)
+const SCORPION_BURROW_LOCK_SEC = 0.30; // 沙漠 Boss P3 潜沙锁定红闪阶段时长(秒)
+const SCORPION_BURROW_OFFSET_X = 120; // 沙漠 Boss P3 破土点相对追踪点右偏量(px)
+const SCORPION_ERUPT_STINGER_DELAY = 0.30; // 沙漠 Boss P3 破土后延迟发射双毒针(秒)
+const P3_TURRET_WINDUP_SEC = 0.42; // M1 战车 P3 悬垂机炮升空蓄力前摇(秒)
+const P3_WHIRLPOOL_WINDUP_SEC = 0.42; // M3 鳄艇 P3 涨潮漩涡蓄力前摇(秒)
+
+function computeScorpionEruptX(b) {
+  return Math.max(b.arenaLeft + 260, Math.min(b.targetX, (b._p3TrackX ?? b.targetX) + SCORPION_BURROW_OFFSET_X));
+}
 
 export function initBoss1to4(game) {
   ensureBoss1to4P3Handlers();
@@ -209,17 +222,34 @@ export function renderBoss1to4Fg(game, ctx) {
       const th = 120;
       const tw = (im.width / im.height) * th;
       ctx.drawImage(im, sx - tw / 2, cp.y - th, tw, th);
+      if (b.state === 'charge_windup') {
+        const pulse = 0.45 + 0.45 * Math.sin((game.time || 0) * 16);
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 198, 72, ${pulse})`;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(sx - tw / 2 - 2, cp.y - th - 2, tw + 4, th + 4);
+        ctx.restore();
+      }
     } else if (cp.kind === 'boss_mine' && imgs.propSeaMine) {
       const im = imgs.propSeaMine;
       const my = cp.y + Math.sin(cp.bob || 0) * 12;
       const th = 68;
       const tw = (im.width / im.height) * th;
       ctx.drawImage(im, sx - tw / 2, my - th / 2, tw, th);
+      renderShootReticle(ctx, sx, my, game.time || 0);
     } else if (cp.kind === 'boss_stalactite' && imgs.propStalactite) {
       const im = imgs.propStalactite;
       const th = 124;
       const tw = (im.width / im.height) * th;
       ctx.drawImage(im, sx - tw / 2, cp.y - th, tw, th);
+      if (b.state === 'charge_windup') {
+        const pulse = 0.45 + 0.45 * Math.sin((game.time || 0) * 16);
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 198, 72, ${pulse})`;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(sx - tw / 2 - 2, cp.y - th - 2, tw + 4, th + 4);
+        ctx.restore();
+      }
     }
   }
 
@@ -230,7 +260,7 @@ export function renderBoss1to4Fg(game, ctx) {
     const bx = b.x - game.camX;
     const by = b.y - 140;
     ctx.save();
-    ctx.fillStyle = 'rgba(138, 86, 28, 0.72)';
+    ctx.fillStyle = `rgba(138, 86, 28, ${BOSS_P3_SANDSTORM_ALPHA})`;
     ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
     // Highlight player circle & glowing scorpion eyes
     ctx.globalCompositeOperation = 'lighter';
@@ -257,34 +287,73 @@ export function renderBoss1to4Fg(game, ctx) {
   }
 
   // W1-M4: P3 exclusive visual telegraphs for Boss 1~4
-  if (sid === 'desert' && b.state === 'p3_burrow' && b._p3Phase === 'submerged') {
-    const tx = (b._p3TrackX || game.player.x) - game.camX;
+  if (sid === 'valley' && b.state === 'p3_turret_sweep' && (b._p3Windup || 0) > 0) {
+    const sx = (b.x - 30) - game.camX;
+    const sy = b.y - 95;
+    const pulse = 16 + Math.sin((game.time || 0) * 32) * 5;
     ctx.save();
-    const mKey = (Math.floor((game.time || 0) * 12) % 2 === 0) ? 'm7_fx_mound_0' : 'm7_fx_mound_1';
+    ctx.strokeStyle = 'rgba(255, 190, 61, 0.88)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.arc(sx, sy, pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  } else if (sid === 'desert' && b.state === 'p3_burrow' && b._p3Phase === 'submerged') {
+    const eruptX = b._p3EruptX ?? computeScorpionEruptX(b);
+    const tx = eruptX - game.camX;
+    const locked = (b._p3SubTimer || 0) <= SCORPION_BURROW_LOCK_SEC;
+    const pulseRate = locked ? 44 : 24;
+    ctx.save();
+    const mKey = (Math.floor((game.time || 0) * (locked ? 22 : 12)) % 2 === 0) ? 'm7_fx_mound_0' : 'm7_fx_mound_1';
     const mImg = game.assets?.images?.[mKey];
     if (mImg) {
-      const mw = 96 + Math.sin((game.time || 0) * 24) * 8;
+      const mw = 96 + Math.sin((game.time || 0) * pulseRate) * (locked ? 12 : 8);
       const mh = Math.max(32, mw * (mImg.height / mImg.width));
       ctx.drawImage(mImg, tx - mw / 2, GROUND_Y - mh + 6, mw, mh);
     } else {
-      ctx.fillStyle = 'rgba(255, 196, 72, 0.72)';
-      ctx.strokeStyle = '#ff4b2b';
-      ctx.lineWidth = 3;
+      ctx.fillStyle = locked ? 'rgba(255, 76, 48, 0.85)' : 'rgba(255, 196, 72, 0.72)';
+      ctx.strokeStyle = locked ? '#fff26b' : '#ff4b2b';
+      ctx.lineWidth = locked ? 4 : 3;
       ctx.beginPath();
-      ctx.ellipse(tx, GROUND_Y - 6, 46 + Math.sin(game.time * 24) * 6, 16, 0, Math.PI, 0);
+      ctx.ellipse(tx, GROUND_Y - 6, 46 + Math.sin(game.time * pulseRate) * 6, 16, 0, Math.PI, 0);
       ctx.fill();
       ctx.stroke();
     }
-    ctx.fillStyle = '#ffe94d';
+    if (locked) {
+      const flash = 0.55 + 0.45 * Math.sin((game.time || 0) * 48);
+      ctx.strokeStyle = `rgba(255, 48, 36, ${flash})`;
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.ellipse(tx, GROUND_Y - 8, 56, 18, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = locked && Math.floor((game.time || 0) * 18) % 2 === 0 ? '#ff4b3b' : '#ffe94d';
     ctx.font = '700 12px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
     const wImg = game.assets?.images?.art3_ui_warn;
+    const label = locked ? '锁定破土!' : '潜沙预警!';
     if (wImg) {
       ctx.drawImage(wImg, tx - 44, GROUND_Y - 49, 16, 16);
-      ctx.fillText('潜沙预警!', tx + 6, GROUND_Y - 36);
+      ctx.fillText(label, tx + 6, GROUND_Y - 36);
     } else {
-      ctx.fillText('⚠ 潜沙预警!', tx, GROUND_Y - 36);
+      ctx.fillText(`⚠ ${label}`, tx, GROUND_Y - 36);
     }
+    ctx.restore();
+  } else if (sid === 'desert' && b.state === 'p3_burrow' && b._p3Phase === 'erupt' && !b._p3StingersFired) {
+    // Brief lime-gold tail stinger charge cue before twin stingers launch
+    const sx = (b.x - 95) - game.camX;
+    const sy = b.y - 125;
+    const pulse = 10 + Math.sin((game.time || 0) * 38) * 5;
+    ctx.save();
+    ctx.strokeStyle = '#b8ff4d';
+    ctx.fillStyle = 'rgba(184, 255, 77, 0.45)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(sx, sy, pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
   } else if (sid === 'oasis' && b.state === 'p3_whirlpool' && typeof b._p3VortexX === 'number') {
     const vx = b._p3VortexX - game.camX;
@@ -342,7 +411,8 @@ function ensureBoss1to4P3Handlers() {
     if (roll < 0.58) return false;
     const b = game.boss;
     b.state = 'p3_turret_sweep';
-    b.stateTimer = 1.6;
+    b._p3Windup = P3_TURRET_WINDUP_SEC;
+    b.stateTimer = 1.6 + P3_TURRET_WINDUP_SEC;
     b._p3Tick = 0.08;
     b._p3Angle = 0;
     game.audio.playBossWarning();
@@ -352,8 +422,18 @@ function ensureBoss1to4P3Handlers() {
   },
   updateState(game, dt) {
     const b = game.boss;
-    b.x = (b.targetX - 105) + Math.sin(game.time * 4.2) * 90;
-    b.y = GROUND_Y - 115 + Math.sin(game.time * 6.0) * 16;
+    const targetX = (b.targetX - 105) + Math.sin(game.time * 4.2) * 90;
+    const targetY = GROUND_Y - 115 + Math.sin(game.time * 6.0) * 16;
+    if ((b._p3Windup || 0) > 0) {
+      b._p3Windup = Math.max(0, b._p3Windup - dt);
+      const liftK = Math.min(1, dt * 7.5);
+      b.x += (targetX - b.x) * liftK;
+      b.y += (targetY - b.y) * liftK;
+      return;
+    }
+    const followK = Math.min(1, dt * 11);
+    b.x += (targetX - b.x) * followK;
+    b.y += (targetY - b.y) * followK;
     b._p3Tick = (b._p3Tick || 0) - dt;
     if (b._p3Tick <= 0) {
       b._p3Tick = 0.18;
@@ -383,17 +463,20 @@ function ensureBoss1to4P3Handlers() {
   },
 });
 
-// 2. Desert (Sandstorm Scorpion): Burrow stealth 0.9s + sand tracking -> erupt & fire 2 swallowable stingers
+// 2. Desert (Sandstorm Scorpion): Burrow stealth 0.60s track + 0.30s lock -> erupt at exact mound -> 0.30s delay -> 2 stingers
 registerBossP3Handler('desert', {
   tryAttack(game, roll) {
     if (roll >= 0.48) return false;
     const b = game.boss;
     b.state = 'p3_burrow';
-    b.stateTimer = 1.5;
+    b.stateTimer = SCORPION_BURROW_TRACK_SEC + SCORPION_BURROW_LOCK_SEC + 0.75;
     b._p3Phase = 'submerged';
-    b._p3SubTimer = 0.9;
+    b._p3SubTimer = SCORPION_BURROW_TRACK_SEC + SCORPION_BURROW_LOCK_SEC;
     b._noBodyContact = true;
-    b._p3TrackX = game.player.x;
+    b._p3TrackX = Math.max(b.arenaLeft + 120, Math.min(b.targetX - 80, game.player.x));
+    b._p3EruptX = computeScorpionEruptX(b);
+    b._p3StingerDelay = 0;
+    b._p3StingersFired = false;
     game.audio.playBossWarning();
     game.particles.spawnDust(b.x, GROUND_Y, 16);
     game.particles.addPopup(b.x - 40, b.y - 210, '⚠ 潜沙突袭!', '#ffd84d', 1.2);
@@ -404,40 +487,64 @@ registerBossP3Handler('desert', {
     const b = game.boss;
     if (b._p3Phase === 'submerged') {
       b._p3SubTimer -= dt;
-      b._p3TrackX += (game.player.x - b._p3TrackX) * Math.min(1, dt * 4.5);
-      b._p3TrackX = Math.max(b.arenaLeft + 120, Math.min(b.targetX - 80, b._p3TrackX));
+      if (b._p3SubTimer > SCORPION_BURROW_LOCK_SEC) {
+        b._p3TrackX += (game.player.x - b._p3TrackX) * Math.min(1, dt * 4.5);
+        b._p3TrackX = Math.max(b.arenaLeft + 120, Math.min(b.targetX - 80, b._p3TrackX));
+        b._p3EruptX = computeScorpionEruptX(b);
+      }
       b.y = GROUND_Y + 260;
       if (game.nextFxRandom() < 0.45) {
-        game.particles.spawnDust(b._p3TrackX, GROUND_Y, 2);
+        game.particles.spawnDust(b._p3EruptX ?? computeScorpionEruptX(b), GROUND_Y, 2);
       }
       if (b._p3SubTimer <= 0) {
         b._p3Phase = 'erupt';
         b._noBodyContact = false;
-        b.x = Math.max(b.arenaLeft + 260, Math.min(b.targetX, b._p3TrackX + 150));
+        b.x = b._p3EruptX ?? computeScorpionEruptX(b);
         b.y = GROUND_Y;
-        b.stateTimer = 0.6;
+        b.stateTimer = 0.75;
+        b._p3StingerDelay = SCORPION_ERUPT_STINGER_DELAY;
+        b._p3StingersFired = false;
         b.fireAnim = 0.5;
         game.shake = Math.max(game.shake, 10);
         game.particles.spawnDust(b.x, GROUND_Y, 18);
         game.audio.playExplosion(false);
-        // Fire 2 high-speed swallowable venom stingers (dmg: 18)
-        for (let i = 0; i < 2; i++) {
-          game.enemyBullets.push({
-            kind: 'stinger',
-            x: b.x - 95,
-            y: b.y - 115 - i * 32,
-            vx: -(395 + i * 45),
-            vy: i === 0 ? 15 : -15,
-            dmg: 18,
-            r: 10,
-            color: '#b8ff4d',
-            life: 3.0,
-          });
+      }
+    } else if (b._p3Phase === 'erupt') {
+      if (!b._p3StingersFired) {
+        b._p3StingerDelay -= dt;
+        if (b._p3StingerDelay <= 0) {
+          b._p3StingersFired = true;
+          b.fireAnim = 0.45;
+          game.audio.playShot('PLASMA');
+          game.particles.spawnMuzzleFlash(b.x - 100, b.y - 125, -1, 0, 22, '#b8ff4d');
+          // Fire 2 high-speed swallowable venom stingers (dmg: 18)
+          for (let i = 0; i < 2; i++) {
+            game.enemyBullets.push({
+              kind: 'stinger',
+              x: b.x - 95,
+              y: b.y - 115 - i * 32,
+              vx: -(395 + i * 45),
+              vy: i === 0 ? 15 : -15,
+              dmg: 18,
+              r: 10,
+              color: '#b8ff4d',
+              life: 3.0,
+            });
+          }
         }
+      }
+      if (b.stateTimer <= 0) {
+        b._noBodyContact = false;
+        b._p3Phase = null;
+        b._p3EruptX = null;
+        b.y = GROUND_Y;
+        b.state = 'patrol';
+        b.stateTimer = 1.05;
       }
     } else if (b.stateTimer <= 0) {
       b._noBodyContact = false;
       b._p3Phase = null;
+      b._p3EruptX = null;
       b.y = GROUND_Y;
       b.state = 'patrol';
       b.stateTimer = 1.05;
@@ -451,7 +558,8 @@ registerBossP3Handler('oasis', {
     if (roll >= 0.48) return false;
     const b = game.boss;
     b.state = 'p3_whirlpool';
-    b.stateTimer = 2.0;
+    b._p3Windup = P3_WHIRLPOOL_WINDUP_SEC;
+    b.stateTimer = 2.0 + P3_WHIRLPOOL_WINDUP_SEC;
     b._p3VortexX = b.arenaLeft + VIEW_WIDTH * 0.46;
     b._p3BiteDir = -1;
     b._p3FireCd = 0.65;
@@ -462,10 +570,17 @@ registerBossP3Handler('oasis', {
   },
   updateState(game, dt) {
     const b = game.boss;
-    // Gently pull player toward whirlpool center
+    if ((b._p3Windup || 0) > 0) {
+      b._p3Windup = Math.max(0, b._p3Windup - dt);
+      b.x += (game.nextFxRandom() - 0.5) * 3;
+      b.y = GROUND_Y - 22 + Math.sin(game.time * 10) * 6;
+      return;
+    }
+    // Gently pull player toward whirlpool center (water_master halves surge pull)
     const dx = b._p3VortexX - game.player.x;
     if (Math.abs(dx) > 12) {
-      game.player.x += Math.sign(dx) * Math.min(Math.abs(dx), 95 * dt);
+      const surgeMult = hasAbility(game, 'water_master') ? FROG_ABILITIES_CFG.WATER_MASTER_SURGE_MULT : 1.0;
+      game.player.x += Math.sign(dx) * Math.min(Math.abs(dx), 95 * surgeMult * dt);
     }
     // Underwater high-speed crocodile bite pass
     b.x += (b._p3BiteDir || -1) * 350 * dt;

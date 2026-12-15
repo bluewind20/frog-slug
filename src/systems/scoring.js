@@ -2,10 +2,13 @@
 import { countStageHiddenZones } from '../stages/index.js';
 
 export const SCORING_CFG = {
-  COMBO_WINDOW: 2.5,
+  COMBO_WINDOW: 3.5,             // 连击保持窗口时长(秒，原 2.5，同步 hud.js 倒计时条)
+  COMBO_FULL_SCORE_COUNT: 20,    // 结算连击满分所需最高连击数（原 30）
+  BOSS_HOLD_THROTTLE: 1.0,       // 命中中 Boss/Boss 刷新连击倒计时的节流间隔(秒)
+  SCORE_PER_COIN: 800,           // 结算分数折算蝌蚪币步长（原 2000）
   AUTO_AIM_MULT: 0.7,
   AUTO_FIRE_MULT: 0.8,
-  RANK_COINS: { S: 100, A: 60, B: 30, C: 10 },
+  RANK_COINS: { S: 160, A: 100, B: 55, C: 25 },
   REVEAL_ROW_INTERVAL: 0.35,
 };
 
@@ -47,8 +50,8 @@ export function getAccuracy(game) {
 }
 
 export function getComboMultiplier(combo) {
-  if (combo >= 30) return 8;
-  if (combo >= 15) return 4;
+  if (combo >= 22) return 8;
+  if (combo >= 12) return 4;
   if (combo >= 5) return 2;
   return 1;
 }
@@ -68,13 +71,23 @@ export function updateScoring(game, dt) {
   if (game.autoAim) sc.usedAutoAim = true;
   if (game.player && game.player.inSlug) sc.usedVehicle = true;
 
-  if (sc.combo > 0) {
+  if (sc.combo > 0 && !game.player?.camouflaged) {
     sc.comboTimer -= dt;
     if (sc.comboTimer <= 0) {
       sc.combo = 0;
       sc.comboTimer = 0;
     }
   }
+}
+
+export function refreshComboTimer(game, throttleSec = 0) {
+  const sc = game?.scoring;
+  if (!sc || sc.combo <= 0) return false;
+  const now = game.time || 0;
+  if (throttleSec > 0 && now - (sc._lastHoldAt ?? -99) < throttleSec) return false;
+  sc._lastHoldAt = now;
+  sc.comboTimer = SCORING_CFG.COMBO_WINDOW;
+  return true;
 }
 
 export function registerKill(game) {
@@ -120,7 +133,7 @@ export function computeStageClearSummary(game) {
   }
   const dmgScore = Math.max(0, 30 - Math.floor(sc.damageTaken / 10) * 3);
   const rescueScore = Math.round((powCount / totalPows) * 20);
-  const comboScore = Math.min(20, Math.round((sc.maxCombo / 30) * 20));
+  const comboScore = Math.min(20, Math.round((sc.maxCombo / SCORING_CFG.COMBO_FULL_SCORE_COUNT) * 20));
   const totalPts = timeScore + dmgScore + rescueScore + comboScore;
 
   let rank = 'C';
@@ -145,7 +158,7 @@ export function computeStageClearSummary(game) {
   const formsUsed = Object.keys(fe).filter((k) => (fe[k] || 0) > 0);
   const { found: hiddenFound, total: hiddenTotal } = countStageHiddenZones(game.stage, game.save);
 
-  const baseCoins = Math.floor(stageScore / 2000) + (SCORING_CFG.RANK_COINS[rank] || 10);
+  const baseCoins = Math.floor(stageScore / SCORING_CFG.SCORE_PER_COIN) + (SCORING_CFG.RANK_COINS[rank] || 25);
 
   return {
     elapsed,

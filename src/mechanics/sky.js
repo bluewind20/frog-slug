@@ -15,7 +15,9 @@ import {
 } from '../render/vfxRenderer.js';
 
 export const SKY_MECH_CFG = {
-  FREEFALL_DURATION: 20.0,
+  FREEFALL_DURATION: 14.0, // 高空自由落体基础时长(秒，原 20s 偏长)
+  FREEFALL_DIVE_TIMER_MULT: 1.35, // 按 S 俯冲时缩短自由落体倒计时的倍率
+  FREEFALL_AIR_WAVE_TIMES: [3.5, 7.5, 10.5], // 原 sk_freefall_push 并入自由落体的 3 波屏内空降时刻(秒)
   FREEFALL_CONST_VY: 120,
   FREEFALL_HOVER_Y: 220,
   UPDRAFT_VY: -380,
@@ -125,6 +127,8 @@ const skyMechanic = {
       forceRouteMerge(game); // route A (outside deck) reaches x=6000 before mergeX=6060: close the route before the freefall
       m.freefallState = 'active';
       m.freefallTimer = SKY_MECH_CFG.FREEFALL_DURATION;
+      m.freefallElapsed = 0;
+      m.freefallWaveIdx = 0;
       m.freefallScroll = 0;
       m.explodeAnimTimer = 1.0;
       m.lockPlayerVy = SKY_MECH_CFG.FREEFALL_CONST_VY;
@@ -134,6 +138,13 @@ const skyMechanic = {
       m.diving = false;
       m.hazards = [];
       m.spawnCd = 0.8;
+      // Consume sk_freefall_push immediately so its enemies never spawn behind player after landing
+      for (const enc of game.encounters || []) {
+        if (enc.id === 'sk_freefall_push') {
+          enc.triggered = true;
+          enc.cleared = true;
+        }
+      }
       if (game.tongue && game.tongue.state === 'attached') {
         game.tongue.state = 'ready';
         game.tongue.attach = null;
@@ -148,18 +159,17 @@ const skyMechanic = {
       p.onGround = false;
       game.shake = Math.max(game.shake, 14);
       game.particles.spawnExplosion(p.x, p.y - 30, 1.5);
-      game.showBanner('高空自由落体 20秒!', 'W 滑翔拉升 · S 俯冲破雷 · 左右闪避!', '#8ef0ff', 2.4);
+      game.showBanner('高空自由落体!', 'W 滑翔拉升 · S 俯冲加速破雷 · 左右闪避!', '#8ef0ff', 2.4);
       game.audio.playJetpack();
     } else if (m.freefallState === 'active') {
-      m.freefallTimer -= dt;
       if (m.explodeAnimTimer > 0) m.explodeAnimTimer = Math.max(0, m.explodeAnimTimer - dt);
       m.lockPlayerVy = SKY_MECH_CFG.FREEFALL_CONST_VY;
       m.lockPlayerY = null;
 
-      // Vertical air-combat control: W/ArrowUp glide up, S/ArrowDown dive smash
+      // Vertical air-combat control: W/ArrowUp glide up, S/ArrowDown dive smash (keyboard + touch)
       const inputDown = game.input?.down;
-      const holdingUp = Boolean(inputDown && (inputDown.has('KeyW') || inputDown.has('ArrowUp')));
-      const holdingDown = Boolean(inputDown && (inputDown.has('KeyS') || inputDown.has('ArrowDown')));
+      const holdingUp = Boolean(game.input?.up || (inputDown && (inputDown.has('KeyW') || inputDown.has('ArrowUp'))));
+      const holdingDown = Boolean(game.input?.downKey || (inputDown && (inputDown.has('KeyS') || inputDown.has('ArrowDown'))));
       if (holdingUp && !holdingDown) {
         m.gliding = true;
         m.diving = false;
@@ -172,11 +182,31 @@ const skyMechanic = {
         m.gliding = false;
         m.diving = false;
       }
+      const timerMult = m.diving ? SKY_MECH_CFG.FREEFALL_DIVE_TIMER_MULT : 1.0;
+      m.freefallTimer -= dt * timerMult;
+      m.freefallElapsed = (m.freefallElapsed || 0) + dt;
       const scrollMult = m.diving ? 1.55 : (m.gliding ? 0.65 : 1.0);
       m.freefallScroll = (m.freefallScroll || 0) + dt * scrollMult;
       p.y = m.freefallY;
       p.vy = SKY_MECH_CFG.FREEFALL_CONST_VY;
       p.onGround = false;
+
+      // Merged sk_freefall_push air waves spawned inside the screen at 3.5s / 7.5s / 10.5s
+      const waveTimes = SKY_MECH_CFG.FREEFALL_AIR_WAVE_TIMES;
+      while ((m.freefallWaveIdx || 0) < waveTimes.length && m.freefallElapsed >= waveTimes[m.freefallWaveIdx]) {
+        const wIdx = m.freefallWaveIdx;
+        m.freefallWaveIdx += 1;
+        const waveTypes = wIdx === 0 ? ['jet', 'ufo'] : (wIdx === 1 ? ['jet', 'jet'] : ['ufo', 'jet']);
+        waveTypes.forEach((wt, k) => {
+          if (game.enemies.length >= 6) return;
+          const sx = game.camX + (k === 0 ? VIEW_WIDTH - 130 : 170 + k * 240);
+          game._spawnEnemy({
+            type: wt,
+            x: Math.max(game.camX + 100, Math.min(game.camX + VIEW_WIDTH - 90, sx)),
+            y: 155 + k * 45,
+          });
+        });
+      }
 
       // Spawn rising sky obstacles & falling parachute goats
       m.spawnCd -= dt;

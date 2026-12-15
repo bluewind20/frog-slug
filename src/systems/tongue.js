@@ -4,7 +4,9 @@ import { VIEW_WIDTH, GROUND_Y } from '../constants.js';
 import { addCroakEnergy, FROG_ABILITIES_CFG } from './frogAbilities.js';
 import { checkMechanicTongueHit, getMechanicTongueTargets } from '../mechanics/index.js';
 import { getSelectedCharacter, applyPoisonToEnemy } from './characters.js';
-import { grantSlimeCoating, SLIME_CFG } from './fusion.js';
+import { grantSlimeCoating } from './fusion.js';
+import { registerKill } from './scoring.js';
+import { recordEnemyKillCodex } from './codex.js';
 import { checkEnvScreenTongueHit } from './envNarrative.js';
 import { formBlocksTongue } from './frogForms.js';
 
@@ -23,6 +25,17 @@ export const TONGUE_CFG = {
   BIG_ENEMY_DMG: 4,
   BIG_ENEMY_STUN: 0.3,
   SPIT_BULLET_SPEED: 840,
+  SPIT_SNAP_COS: Math.cos((28 * Math.PI) / 180), // 反吐对敌人/Boss轻吸附半角余弦(±28°)
+  SPIT_SNAP_MAX_DIST: 680,                      // 反吐轻吸附最大距离
+  SWING_JUMP_RELEASE_VY: -480,                  // 跳脱钩保底上抛速度
+  SWING_TONGUE_RELEASE_VY: -180,                // 按舌头键脱钩轻微上抬速度
+  SWING_RELEASE_MAX_VX: 520,                    // 脱钩水平速度软上限
+  SWING_GROUND_CLEARANCE: 56,                   // 挂钩瞬间离地收绳安全高度
+  BOSS_ENGINE_HIT_R: 58,                        // M7 飞艇引擎舌粘判定半径(px)
+  BOSS_ENGINE_LATCH_INVULN: 0.45,               // 舌粘引擎及过载弹离保护无敌时长(秒)
+  BOSS_ENGINE_EJECT_VX: -220,                   // 引擎过载后玩家左上方安全弹离水平速度
+  BOSS_ENGINE_EJECT_VY: -340,                   // 引擎过载后玩家左上方安全弹离垂直速度
+  TUTORIAL_BANNER_SEC: 2.8,                     // M1 首次挂环舌头教学横幅停留时长(s)
   TUTORIAL_KEY: 'frog_slug_tut_tongue_v1',
 };
 
@@ -100,6 +113,18 @@ function getTongueAimVector(game, origin) {
   for (const mt of getMechanicTongueTargets(game)) {
     checkCand(mt.priority ?? 1.5, mt.x, mt.y, Boolean(mt.wide));
   }
+  if (game.boss?.active && !game.boss.dead && Array.isArray(game.boss.crackProps)) {
+    for (const cp of game.boss.crackProps) {
+      if (!cp.alive) continue;
+      if (cp.kind === 'boss_engine' || cp.kind === 'boss_tentacle') {
+        checkCand(1.5, cp.x, cp.y, true);
+      } else if (cp.kind === 'boss_meteor' && !cp.hurled) {
+        checkCand(1.5, cp.x, cp.y, true);
+      } else if (cp.kind === 'boss_barrel' && !cp.rolling && game.boss.state !== 'enter') {
+        checkCand(1.5, cp.x, cp.y - 36, false);
+      }
+    }
+  }
   for (const a of (game.anchors || [])) checkCand(2, a.x, a.y, !p.onGround);
   for (const e of game.enemies) {
     if (SWING_ENEMY_TYPES.has(e.type)) checkCand(2, e.x, e.y - e.h * 0.5, !p.onGround);
@@ -119,21 +144,81 @@ function getTongueAimVector(game, origin) {
   return { x: dx, y: dy };
 }
 
+function getSpitAimVector(game, origin) {
+  const p = game.player;
+  const inp = game.input;
+
+  let dx = p.facing;
+  let dy = 0;
+
+  if (inp.usingMouseAim && inp.mouseX >= 0) {
+    const wx = inp.mouseX + game.camX;
+    const wy = inp.mouseY;
+    const mdx = wx - origin.x;
+    const mdy = wy - origin.y;
+    const mlen = Math.hypot(mdx, mdy);
+    if (mlen > 10) {
+      dx = mdx / mlen;
+      dy = mdy / mlen;
+    }
+  } else if (game.aimLockTarget) {
+    const ldx = game.aimLockTarget.x - origin.x;
+    const ldy = game.aimLockTarget.y - origin.y;
+    const llen = Math.hypot(ldx, ldy);
+    if (llen > 10) {
+      dx = ldx / llen;
+      dy = ldy / llen;
+    }
+  } else if (Math.hypot(p.aimX || 0, p.aimY || 0) > 0.1) {
+    const alen = Math.hypot(p.aimX, p.aimY);
+    dx = p.aimX / alen;
+    dy = p.aimY / alen;
+  }
+
+  // Light ±28° combat snap ONLY to alive enemies and active Boss (never anchors/bullets/coins/props)
+  let best = null;
+  let bestScore = Infinity;
+  const consider = (tx, ty) => {
+    const vx = tx - origin.x;
+    const vy = ty - origin.y;
+    const dist = Math.hypot(vx, vy);
+    if (dist < 10 || dist > TONGUE_CFG.SPIT_SNAP_MAX_DIST) return;
+    const nx = vx / dist;
+    const ny = vy / dist;
+    const dot = nx * dx + ny * dy;
+    if (dot < TONGUE_CFG.SPIT_SNAP_COS) return;
+    const score = dist + (1 - dot) * 400;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { x: nx, y: ny };
+    }
+  };
+  for (const e of game.enemies) {
+    if (e.dead || e.hp <= 0) continue;
+    consider(e.x, e.y - e.h * 0.5);
+  }
+  const b = game.boss;
+  if (b && b.active && !b.dead) {
+    consider(b.x - 20, b.y - 115);
+  }
+  return best || { x: dx, y: dy };
+}
+
 export function spitFromMouth(game) {
   const p = game.player;
   const t = game.tongue;
   if (!p.mouth) return false;
 
   const origin = getMouthOrigin(p);
-  const aim = getTongueAimVector(game, origin);
+  const aim = getSpitAimVector(game, origin);
   const mouth = p.mouth;
   p.mouth = null;
   t.spitAnim = 0.22;
-  t.cd = TONGUE_CFG.COOLDOWN;
+  t.cd = TONGUE_CFG.COOLDOWN * (p.tongueCdMult || 1);
   game.audio.playTongueSlash();
 
   if (mouth.kind === 'bullet') {
-    const reflectedDmg = Math.max(12, Math.round((mouth.origDmg || 14) * 1.0));
+    const reflectedDmg = Math.max(12, Math.round((mouth.origDmg || 14) * (p.spitDmgMult || 1.0)));
     game.playerBullets.push({
       kind: 'SPIT_BULLET',
       x: origin.x + aim.x * 24,
@@ -203,7 +288,8 @@ function tryTongueHit(game, tipX, tipY) {
   for (const a of (game.anchors || [])) {
     if (Math.hypot(a.x - tipX, a.y - tipY) <= 36) {
       const origin = getMouthOrigin(p);
-      const ropeLen = Math.max(55, Math.min(TONGUE_CFG.MAX_LENGTH, Math.hypot(a.x - origin.x, a.y - origin.y)));
+      const maxClearLen = Math.max(55, GROUND_Y - TONGUE_CFG.SWING_GROUND_CLEARANCE - a.y);
+      const ropeLen = Math.max(55, Math.min(TONGUE_CFG.MAX_LENGTH, Math.hypot(a.x - origin.x, a.y - origin.y), maxClearLen));
       t.state = 'attached';
       t.attach = { x: a.x, y: a.y, enemy: null, ropeLen };
       t.tipX = a.x;
@@ -219,7 +305,8 @@ function tryTongueHit(game, tipX, tipY) {
     if (SWING_ENEMY_TYPES.has(e.type) && Math.hypot(e.x - tipX, (e.y - e.h * 0.5) - tipY) <= 44) {
       const origin = getMouthOrigin(p);
       const ey = e.y - e.h * 0.5;
-      const ropeLen = Math.max(60, Math.min(TONGUE_CFG.MAX_LENGTH, Math.hypot(e.x - origin.x, ey - origin.y)));
+      const maxClearLen = Math.max(60, GROUND_Y - TONGUE_CFG.SWING_GROUND_CLEARANCE - ey);
+      const ropeLen = Math.max(60, Math.min(TONGUE_CFG.MAX_LENGTH, Math.hypot(e.x - origin.x, ey - origin.y), maxClearLen));
       t.state = 'attached';
       t.attach = { x: e.x, y: ey, enemy: e, ropeLen };
       t.tipX = e.x;
@@ -280,6 +367,41 @@ function tryTongueHit(game, tipX, tipY) {
     }
   }
   if (game.boss.active && !game.boss.dead) {
+    // Priority 4.5: Boss interactive crackProps (before Boss body hitbox so engine/tentacle/meteor/barrel are never intercepted!)
+    if (Array.isArray(game.boss.crackProps)) {
+      for (const cp of game.boss.crackProps) {
+        if (!cp.alive) continue;
+        if (cp.kind === 'boss_engine' && Math.hypot(cp.x - tipX, cp.y - tipY) <= TONGUE_CFG.BOSS_ENGINE_HIT_R) {
+          const origin = getMouthOrigin(p);
+          const dist = Math.hypot(cp.x - origin.x, cp.y - origin.y);
+          t.state = 'attached';
+          t.attach = { x: cp.x, y: cp.y, enemy: null, crackProp: cp, ropeLen: Math.max(70, Math.min(180, dist)) };
+          t.tipX = cp.x;
+          t.tipY = cp.y;
+          p.swinging = true;
+          p.onGround = false;
+          p.invuln = Math.max(p.invuln || 0, TONGUE_CFG.BOSS_ENGINE_LATCH_INVULN);
+          game.audio.playTongueSlash();
+          game.particles.spawnHitSparks(cp.x, cp.y, '#ffe878', 8);
+          return true;
+        }
+        if (cp.kind === 'boss_tentacle' && Math.hypot(cp.x - tipX, cp.y - tipY) <= 58) {
+          t.tipX = cp.x;
+          t.tipY = cp.y;
+          return true;
+        }
+        if (cp.kind === 'boss_meteor' && !cp.hurled && Math.hypot(cp.x - tipX, cp.y - tipY) <= 64) {
+          t.tipX = cp.x;
+          t.tipY = cp.y;
+          return true;
+        }
+        if (cp.kind === 'boss_barrel' && !cp.rolling && game.boss.state !== 'enter' && Math.hypot(cp.x - tipX, (cp.y - 36) - tipY) <= 54) {
+          t.tipX = cp.x;
+          t.tipY = cp.y - 36;
+          return true;
+        }
+      }
+    }
     if (Math.abs(tipX - game.boss.x) < 125 && tipY >= game.boss.y - 220 && tipY <= game.boss.y + 10) {
       applyPoisonToEnemy(game, game.boss);
       grantSlimeCoating(game, '舌枪蘸液');
@@ -304,18 +426,25 @@ export function updateTongue(game, dt) {
   if (p.slimeCoatCd > 0) p.slimeCoatCd = Math.max(0, p.slimeCoatCd - dt);
   if (formBlocksTongue(game)) return false; // W6-M8: transformed frogs cannot use the tongue
 
-  // First-time Stage 1 anchor tutorial prompt
+  // First-time Stage 1 anchor tutorial prompt (E5: persist only after player actually uses tongue)
   if (game.stageIndex === 0 && game.mode?.type !== 'arcade' && !t.tutorialShown && game.anchors && game.anchors.length > 0) {
     let already = false;
     try { already = localStorage.getItem(TONGUE_CFG.TUTORIAL_KEY) === '1'; } catch {}
     if (already) {
       t.tutorialShown = true;
+      t._usedPersisted = true;
     } else if (p.x >= game.anchors[0].x - 240
       && !(game.boss && game.boss.active) // never steal the boss intro / major banner slot
       && !(game.banner && game.banner.major && game.banner.timer > 0)) {
       t.tutorialShown = true;
-      try { localStorage.setItem(TONGUE_CFG.TUTORIAL_KEY, '1'); } catch {}
-      game.showBanner('TONGUE GRAPPLE!', game.input?.touchMode ? '点【舌】吞弹、吞羊或钩挂点荡索！' : '按 Q/U 吞弹、吞羊或钩挂点荡索！', '#ff8ce6', 2.4);
+      game.showBanner(
+        'TONGUE GRAPPLE!',
+        game.input?.touchMode ? '点【舌】吞弹、吞羊或钩挂点荡索！' : '按 Q/U 吞弹、吞羊或钩挂点荡索！',
+        '#ff8ce6',
+        TONGUE_CFG.TUTORIAL_BANNER_SEC,
+        'normal',
+        { keepDuration: true, priority: 1 }
+      );
     }
   }
 
@@ -397,6 +526,8 @@ export function updateTongue(game, dt) {
       t.attach = null;
       t.state = 'retracting';
       t.cd = TONGUE_CFG.COOLDOWN;
+      p.vx = Math.max(-TONGUE_CFG.SWING_RELEASE_MAX_VX, Math.min(TONGUE_CFG.SWING_RELEASE_MAX_VX, p.vx));
+      p.vy = Math.min(p.vy, TONGUE_CFG.SWING_TONGUE_RELEASE_VY);
     } else if (p.mouth) {
       spitFromMouth(game);
     } else if (t.state === 'ready' && t.cd <= 0) {
@@ -408,7 +539,12 @@ export function updateTongue(game, dt) {
       t.tipX = origin.x + aim.x * 12;
       t.tipY = origin.y + aim.y * 12;
       if (Math.abs(aim.x) > 0.2) p.facing = aim.x >= 0 ? 1 : -1;
+      if (!t._usedPersisted && game.mode?.type !== 'arcade') {
+        t._usedPersisted = true;
+        try { localStorage.setItem(TONGUE_CFG.TUTORIAL_KEY, '1'); } catch {}
+      }
       game.audio.playTongueSlash();
+      game.disperseInk?.();
     }
   }
 
@@ -430,7 +566,7 @@ export function updateTongue(game, dt) {
     if (t.state === 'extending' && t.length >= TONGUE_CFG.MAX_LENGTH) {
       t.length = TONGUE_CFG.MAX_LENGTH;
       t.state = 'retracting';
-      t.cd = TONGUE_CFG.COOLDOWN;
+      t.cd = TONGUE_CFG.COOLDOWN * (p.tongueCdMult || 1);
     }
     return false;
   }
@@ -451,6 +587,9 @@ export function updateTongue(game, dt) {
         t.tipY = ref.y - ref.h * 0.5;
         if (t.pull.timer <= 0) {
           game.enemies.splice(idx, 1);
+          registerKill(game);
+          recordEnemyKillCodex(game, ref.type);
+          game.spawnTadpoleCoins(p.x, p.y - 40, 2, 5);
           game.addScore(200, p.x, p.y - 78, '吞羊成功！+200', '#ff9ae8');
           p.mouth = { kind: 'goat', timer: TONGUE_CFG.MOUTH_MAX_TIME, poisoned: Boolean(getSelectedCharacter(game).poisonTongue) };
           addCroakEnergy(game, FROG_ABILITIES_CFG.CROAK_TONGUE_GAIN);
@@ -458,7 +597,7 @@ export function updateTongue(game, dt) {
           if (game.saveSystem) game.saveSystem.incStat('goatsSwallowed', 1);
           t.pull = null;
           t.state = 'ready';
-          t.cd = TONGUE_CFG.COOLDOWN;
+          t.cd = TONGUE_CFG.COOLDOWN * (p.tongueCdMult || 1);
         }
       }
     } else if (t.pull.kind === 'pickup') {
@@ -483,6 +622,22 @@ export function updateTongue(game, dt) {
 
   if (t.state === 'attached' && t.attach) {
     const att = t.attach;
+    if (att.crackProp) {
+      const cp = att.crackProp;
+      if (!cp.alive || !game.boss?.active || game.boss.dead) {
+        p.swinging = false;
+        t.attach = null;
+        t.state = 'retracting';
+        t.cd = TONGUE_CFG.COOLDOWN;
+        p.vx = TONGUE_CFG.BOSS_ENGINE_EJECT_VX;
+        p.vy = TONGUE_CFG.BOSS_ENGINE_EJECT_VY;
+        p.invuln = Math.max(p.invuln || 0, TONGUE_CFG.BOSS_ENGINE_LATCH_INVULN);
+        return false;
+      }
+      att.x = cp.x;
+      att.y = cp.y;
+      p.invuln = Math.max(p.invuln || 0, 0.25);
+    }
     if (att.enemy) {
       const idx = game.enemies.indexOf(att.enemy);
       if (idx === -1) {
@@ -551,8 +706,9 @@ export function updateTongue(game, dt) {
       t.attach = null;
       t.state = 'retracting';
       t.cd = TONGUE_CFG.COOLDOWN;
-      p.vy = Math.min(p.vy, -360);
+      p.vy = Math.min(p.vy, TONGUE_CFG.SWING_JUMP_RELEASE_VY);
       if (Math.abs(p.vx) < 180 && moveDir !== 0) p.vx = moveDir * 240;
+      p.vx = Math.max(-TONGUE_CFG.SWING_RELEASE_MAX_VX, Math.min(TONGUE_CFG.SWING_RELEASE_MAX_VX, p.vx));
       game.audio.playJump(game.stage.swimMode);
     }
     return true; // Signals game.js that tongue handled player physics this frame
@@ -566,10 +722,6 @@ export function updateTongue(game, dt) {
     if (dist <= step + 8) {
       t.state = 'ready';
       t.length = 0;
-      if (!p.mouth && (p.slimeCoatCd || 0) <= 0 && (p.slimeAmmo || 0) <= 0) {
-        grantSlimeCoating(game, '舌枪蘸液');
-        p.slimeCoatCd = SLIME_CFG.COAT_COOLDOWN;
-      }
     } else {
       t.tipX -= (dx / dist) * step;
       t.tipY -= (dy / dist) * step;
@@ -608,6 +760,35 @@ export function renderAnchors(ctx, game) {
       ctx.beginPath();
       ctx.arc(sx, a.y, 19 + pulse * 4, 0, Math.PI * 2);
       ctx.stroke();
+
+      // E5: lightweight pulsing keycap above anchor until player uses tongue at least once (non-arcade)
+      let usedBefore = !!game.tongue?._usedPersisted;
+      if (!usedBefore) {
+        try { usedBefore = localStorage.getItem(TONGUE_CFG.TUTORIAL_KEY) === '1'; } catch {}
+        if (usedBefore && game.tongue) game.tongue._usedPersisted = true;
+      }
+      if (!usedBefore && game.mode?.type !== 'arcade') {
+        const touch = !!game.input?.touchMode;
+        const kw = touch ? 24 : 20;
+        const kh = touch ? 20 : 16;
+        const kx = sx - kw / 2;
+        const ky = a.y - 28 - kh / 2 - pulse * 2;
+        ctx.save();
+        ctx.globalAlpha = 0.78 + pulse * 0.22;
+        ctx.fillStyle = 'rgba(20, 12, 28, 0.86)';
+        ctx.strokeStyle = '#ff8ce6';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(kx, ky, kw, kh, 4); else ctx.rect(kx, ky, kw, kh);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#ffe6fa';
+        ctx.font = touch ? '900 15px "Microsoft YaHei", sans-serif' : '900 11px Consolas, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(touch ? '舌' : 'Q', sx, ky + kh / 2 + 0.5);
+        ctx.restore();
+      }
     }
 
     const anchorArt = game.assets?.images?.art2_tongue_anchor;

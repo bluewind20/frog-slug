@@ -2,6 +2,7 @@
 // game.slug stays a singleton; per-type branches in game.js/hud/renderer look up VEHICLE_DEFS instead.
 // Only the 3 legacy types live here for now; new vehicles are added in later slices.
 import { getHpTierId } from './hpTier.js';
+import { hasAbility, FROG_ABILITIES_CFG } from './frogAbilities.js';
 import { GROUND_Y, VIEW_WIDTH } from '../constants.js';
 import { logEvent } from './setPieces.js';
 
@@ -326,6 +327,8 @@ export function updateVehicleRam(game, dt) {
 // ==================== W6-M7 S2: grasshopper charge super-jump + landing quake ====================
 export const HOP_TAP_T = 0.12;      // hold shorter than this = ordinary jump
 export const HOP_FULL_T = 0.68;     // extra hold time to reach full charge
+export const HOP_CHARGE_MOVE_MULT = 0.4; // 蚱蜢机甲蓄力期间允许的水平慢移倍率（保留长按跳契约、防原地罚站）
+export const HOP_BAR_SHOW_T = 0.04; // 蚱蜢机甲按住跳超过此时长即显示蓄力进度条
 export const HOP_BASE_VY = 560;
 export const HOP_BOOST_VY = 490;    // full charge: -(560+490) = -1050 -> ~363px
 export const QUAKE_MIN_VY = 760;
@@ -352,7 +355,7 @@ export function forceEmerge(game) {
 }
 
 // Called every frame from the ground-movement branch of the player update, before acceleration and jump handling.
-// Returns { charging, skipPress }: charging = frog frozen in place; skipPress = regular jump-press handling is bypassed.
+// Returns { charging, skipPress }: charging = mech crouching & charging (allows 0.4x slow move); skipPress = regular jump-press handling is bypassed.
 export function vehicleJumpOverride(game, dt) {
   const p = game.player, s = game.slug;
   if (!s) return NO_OVERRIDE;
@@ -505,7 +508,8 @@ export function fireStriderSplash(game) {
   const douse = onWater ? SPLASH_DOUSE_WATER : SPLASH_DOUSE_SHORE;
   const dir = p.facing || 1;
   logEvent(game, 'vehicle_unique', 'tailsplash');
-  t.cd = SPLASH_CD; t.anim = SPLASH_ANIM_T; t.fxT = SPLASH_FX_T;
+  const wmCdMult = hasAbility(game, 'water_master') ? FROG_ABILITIES_CFG.WATER_MASTER_VEHICLE_CD_MULT : 1.0;
+  t.cd = SPLASH_CD * wmCdMult; t.anim = SPLASH_ANIM_T; t.fxT = SPLASH_FX_T;
   t.fxDir = dir; t.fxX = p.x; t.fxY = p.y; t.fxRange = range;
   s.bounce = 6;
   let hitN = 0; // stagger popups so a packed herd doesn't stack them into one line
@@ -645,6 +649,7 @@ export function updateBeetle(game, dt) {
 
 // ==================== W6-M7 S5: dragonfly (inertial hover + double-tap-down vertical dive) ====================
 export const DF_TAP_WINDOW = 0.28;
+export const DF_TAP_WINDOW_TOUCH = 0.36; // 触屏端双击↓俯冲放宽窗口(秒)
 export const DF_COOLDOWN = 1.5;
 export const DF_DIVE_VY = 980;
 export const DF_CLIMB_VY = -420;
@@ -677,13 +682,20 @@ export function updateDragonflyDive(game, dt, moveDir, vertDir) {
   const freefall = !!(m && m.freefallState === 'active');
   if (df.cd > 0) df.cd = Math.max(0, df.cd - dt);
 
-  if (df.state === 'idle') {
-    if (input.downPressed && df.cd <= 0 && !freefall) {
-      if (game.time - df.lastTap < DF_TAP_WINDOW) {
-        logEvent(game, 'vehicle_unique', 'dive');
-        df.state = 'dive'; df.fromY = p.y; df.hit = new Set(); df.bossHit = false; df.cd = DF_COOLDOWN; df.lastTap = -10;
-        game.audio.playLand?.(false);
-      } else df.lastTap = game.time;
+  if (df.state === 'idle' && df.cd <= 0 && !freefall) {
+    const tapWin = input.touchMode ? DF_TAP_WINDOW_TOUCH : DF_TAP_WINDOW;
+    let triggerDive = Boolean(input.tonguePressed); // 空闲【舌】键单点直出俯冲，绝不占用【跳】爬升键
+    if (!triggerDive && input.downPressed) {
+      if (game.time - df.lastTap < tapWin) {
+        triggerDive = true;
+      } else {
+        df.lastTap = game.time;
+      }
+    }
+    if (triggerDive) {
+      logEvent(game, 'vehicle_unique', 'dive');
+      df.state = 'dive'; df.fromY = p.y; df.hit = new Set(); df.bossHit = false; df.cd = DF_COOLDOWN; df.lastTap = -10;
+      game.audio.playLand?.(false);
     }
   }
 
@@ -753,6 +765,7 @@ export function updateDragonflyDive(game, dt, moveDir, vertDir) {
 
 // ==================== W6-M7 S6: jet afterburner dash ====================
 export const AB_TAP_WINDOW = 0.25;
+export const AB_TAP_WINDOW_TOUCH = 0.36; // 触屏端双击左右加力放宽窗口(秒)
 export const AB_DURATION = 0.35;
 export const AB_SPEED = 760;
 export const AB_COOLDOWN = 1.5;
@@ -770,19 +783,30 @@ export function updateJetAfterburner(game, dt, moveDir) {
   const blocked = !!(m && (m.freefallState === 'active' || m.cabin));
   if (ab.cd > 0) ab.cd = Math.max(0, ab.cd - dt);
   if (ab.t <= 0 && !blocked) {
-    const dir = input.rightPressed ? 1 : (input.leftPressed ? -1 : 0);
-    if (dir !== 0) {
-      if (ab.lastDir === dir && game.time - ab.lastTime < AB_TAP_WINDOW) {
-        const { minX, maxX } = game._getPlayerBoundsX();
-        const room = dir > 0 ? maxX - p.x : p.x - minX;
-        if (ab.cd <= 0 && room > 40) {
-          ab.t = AB_DURATION; ab.cd = AB_COOLDOWN; ab.dir = dir; ab.hit = new Set(); ab.bossHit = false;
-          ab.lastDir = 0; ab.lastTime = -10;
-          p.facing = dir;
-          logEvent(game, 'vehicle_unique', 'afterburner');
-          game.audio.playLand?.(false);
+    const tapWin = input.touchMode ? AB_TAP_WINDOW_TOUCH : AB_TAP_WINDOW;
+    const tryStartDash = (dashDir) => {
+      const { minX, maxX } = game._getPlayerBoundsX();
+      const room = dashDir > 0 ? maxX - p.x : p.x - minX;
+      if (ab.cd <= 0 && room > 40) {
+        ab.t = AB_DURATION; ab.cd = AB_COOLDOWN; ab.dir = dashDir; ab.hit = new Set(); ab.bossHit = false;
+        ab.lastDir = 0; ab.lastTime = -10;
+        p.facing = dashDir;
+        logEvent(game, 'vehicle_unique', 'afterburner');
+        game.audio.playLand?.(false);
+        return true;
+      }
+      return false;
+    };
+    if (input.tonguePressed) {
+      // 空闲【舌】键单点直出加力冲刺，绝不占用【跳】爬升键
+      tryStartDash(moveDir !== 0 ? moveDir : (p.facing || 1));
+    } else {
+      const dir = input.rightPressed ? 1 : (input.leftPressed ? -1 : 0);
+      if (dir !== 0) {
+        if (ab.lastDir === dir && game.time - ab.lastTime < tapWin) {
+          if (!tryStartDash(dir)) { ab.lastDir = dir; ab.lastTime = game.time; }
         } else { ab.lastDir = dir; ab.lastTime = game.time; }
-      } else { ab.lastDir = dir; ab.lastTime = game.time; }
+      }
     }
   }
   if (ab.t <= 0) return;

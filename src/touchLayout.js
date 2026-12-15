@@ -7,6 +7,8 @@ import { initTouchCustom, startLayoutEdit } from './touchCustom.js';
 import { installUpdateButton, currentCacheVersion } from './appUpdate.js';
 
 const TOUCH_DEFAULTS_KEY = 'frogslug_touch_defaults_v1';
+const STICK_HINT_KEY = 'frogslug_stick_hint_v1'; // 触屏浮摇杆首次引导已阅标记
+const STICK_HINT_DURATION_SEC = 3.0;             // 新档 M1 战役浮摇杆虚影引导时长(s)
 const BATTLE_STATES = new Set(['playing', 'paused']);
 
 export function initTouchLayout() {
@@ -88,9 +90,19 @@ export function initTouchLayout() {
     installUpdateButton(panel, () => setOpen(false));
   }
 
-  // 战斗按钮显隐 + 上下文键 + 触屏首次默认（自瞄/连射开）
+  // 战斗按钮显隐 + 上下文键 + 触屏首次默认（自瞄/连射开）+ E7 载具/冲撞低亮态与独立浮摇杆虚影
   const croakBtn = document.getElementById('tbtn-croak');
   const grassBtn = document.getElementById('tbtn-grass');
+  const slugBtn = document.querySelector('#touch-controls .tbtn.slug');
+  const ramBtn = document.querySelector('#touch-controls .tbtn.ram');
+  const stickHint = document.createElement('div');
+  stickHint.id = 'touch-stick-hint';
+  stickHint.setAttribute('aria-hidden', 'true');
+  stickHint.innerHTML = '<span>按住拖动</span>';
+  document.body.appendChild(stickHint);
+  let stickHintDone = false;
+  try { stickHintDone = localStorage.getItem(STICK_HINT_KEY) === '1'; } catch (e) { stickHintDone = true; }
+  let stickHintStart = 0;
   let defaultsDone = false;
   setInterval(() => {
     const g = window.__FROG_SLUG__;
@@ -121,6 +133,26 @@ export function initTouchLayout() {
     try { grassOn = inBattle && !!canOfferGrassToEmperor(g); } catch (e) { grassOn = false; }
     if (croakBtn) croakBtn.classList.toggle('show', croakOn);
     if (grassBtn) grassBtn.classList.toggle('show', grassOn);
+    const p = g.player;
+    const s = g.slug;
+    const nearSlug = Boolean(p && !p.form && s && s.active && !s.ram && Math.abs(p.x - s.x) < 95 && Math.abs(p.y - s.y) < 88);
+    const slugReady = Boolean(inBattle && p && (p.inSlug || nearSlug));
+    const ramReady = Boolean(inBattle && p && p.inSlug && s && s.active && !(g.vehicleRam && g.vehicleRam.cd > 0));
+    if (slugBtn) slugBtn.classList.toggle('dim', !slugReady);
+    if (ramBtn) ramBtn.classList.toggle('dim', !ramReady);
+    // 独立浮摇杆虚影：仅新档 M1 战役前 3 秒显示，绝不修改 #touch-stick-base 透明度
+    let showHint = false;
+    if (!stickHintDone && g.state === 'playing' && g.stageIndex === 0 && (!g.mode || g.mode.type === 'campaign') && !document.body.classList.contains('touch-editing')) {
+      const moved = Boolean(g.input && (g.input.left || g.input.right || g.input.up || g.input.downKey));
+      if (!stickHintStart) stickHintStart = performance.now();
+      if (moved || (performance.now() - stickHintStart) >= STICK_HINT_DURATION_SEC * 1000) {
+        stickHintDone = true;
+        try { localStorage.setItem(STICK_HINT_KEY, '1'); } catch (e) { /* ignore */ }
+      } else {
+        showHint = true;
+      }
+    }
+    stickHint.classList.toggle('show', showHint);
   }, 100);
 
   // 全屏：首次触摸自动进；被系统/返回手势退出后，下次触摸再进；菜单里手动“退出全屏”后不再自动进。

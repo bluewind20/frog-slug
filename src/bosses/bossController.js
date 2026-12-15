@@ -6,8 +6,10 @@ import { initBossIntro, updateBossIntro } from './bossIntro.js';
 import { STAGES, GROUND_Y, VIEW_WIDTH, VIEW_HEIGHT } from '../level.js';
 import { triggerBossFinalHit } from '../systems/juice.js';
 import { initBoss1to4, updateBoss1to4, renderBoss1to4Bg, renderBoss1to4Fg } from './boss1to4.js';
-import { renderBossCrackedVfx } from '../render/vfxRenderer.js';
+import { renderBossCrackedVfx, METEOR_SPAWN_DRIFT_X } from '../render/vfxRenderer.js';
 import { exitForm } from '../systems/frogForms.js';
+import { CHAR_POISON_CFG } from '../systems/characters.js';
+import { refreshComboTimer, SCORING_CFG } from '../systems/scoring.js';
 import { logEvent } from '../systems/setPieces.js';
 import { getPartAnchorWorld, initBossParts, syncPartsToPhase, findPartAt, applyPartDamage, updateBossParts, isMoveEnabled } from './bossParts.js';
 
@@ -16,6 +18,16 @@ export const BOSS_CFG = {
   P3_RATIO: 0.33,
   CRACK_DURATION: 3.0,
   CRACK_DMG_MULT: 2.0,
+  ATTACK_WINDUP_SEC: 0.35, // 常规直发弹幕(volley/spread/torpedo/ring)前摇蓄力时长(秒，从attack后摇扣除)
+  ATTACK_MIN_RECOVERY: 0.75, // 扣除前摇后保留的最小后摇时长(秒)
+  BOMB_RUN_WINDUP_SEC: 0.42, // 天空飞艇地毯式轰炸起飞前摇时长(秒)
+  PHASE_DROP_MIN_HP: 900,    // 触发转阶段空投火力补给的 Boss 血量阈值(M6/M7/M8)
+  DPS_CAP_BASE_RATIO: 0.14,  // 常规态 1 秒滚动 DPS 软上限占最大血量比例
+  DPS_CAP_BASE_MIN: 45,      // 常规态 1 秒滚动 DPS 软上限保底值
+  DPS_CAP_CRACK_RATIO: 0.24, // 破防期 1 秒滚动 DPS 软上限占最大血量比例
+  DPS_CAP_CRACK_MIN: 75,     // 破防期 1 秒滚动 DPS 软上限保底值
+  BOSS_DEATH_COIN_COUNT: 8,  // Boss 击杀金币雨枚数（每枚 10 币，共 +80 币）
+  BOSS_DEATH_COIN_VALUE: 10, // Boss 击杀金币雨单枚面额
 };
 
 export const BOSS_PHASE_SPRITES = {
@@ -107,6 +119,10 @@ export function triggerBossCrack(game, label = '破防！伤害×2！') {
   b.state = 'cracked';
   b.stateTimer = BOSS_CFG.CRACK_DURATION;
   b.vx = 0;
+  b._windupFireFn = null;
+  b._windupMoveId = null;
+  b._windupPartId = null;
+  b._bombWindup = 0;
   game.shake = Math.max(game.shake, 11);
   game.audio.playExplosion(true);
   if (typeof game.triggerFanfare === 'function') game.triggerFanfare('crack');
@@ -135,6 +151,12 @@ export function syncBossPhase(game) {
       if (sid === 'oasis' && game.mechanic && game.mechanic.id === 'oasis') {
         game.mechanic.bossFlood = true;
       }
+      if (b.maxHp >= BOSS_CFG.PHASE_DROP_MIN_HP) {
+        const dx = (b.arenaLeft || 0) + 180;
+        const dy = GROUND_Y - 180;
+        game._spawnPickup?.('WEAPON', dx, dy);
+        game.particles?.addPopup?.(dx, dy - 26, '空投火力补给!', '#ffe94d', 1.3);
+      }
     }
   } else if (ratio <= BOSS_CFG.P2_RATIO && b.phase < 2) {
     b.phase = 2;
@@ -143,6 +165,12 @@ export function syncBossPhase(game) {
       game.showBanner('PHASE 2!!', `${game.stage.boss.name} 受损暴走！`, '#ff6a38', 1.9, 'warning');
       game.audio.playBossWarning();
       game.shake = Math.max(game.shake, 9);
+      if (b.maxHp >= BOSS_CFG.PHASE_DROP_MIN_HP) {
+        const dx = (b.arenaLeft || 0) + 180;
+        const dy = GROUND_Y - 180;
+        game._spawnPickup?.('WEAPON', dx, dy);
+        game.particles?.addPopup?.(dx, dy - 26, '空投火力补给!', '#ffe94d', 1.3);
+      }
     }
   }
   syncPartsToPhase(game);
@@ -227,6 +255,7 @@ export function damageBoss(game, dmg, hx, hy, opts = null) {
     //    Still runs syncBossPhase (legacy tests write hp directly to force a phase).
     if (b.state === 'enter') {
       game.particles.spawnHitSparks(hx, hy, '#9aa0a8', 5);
+      game.audio.playShieldHit();
       syncBossPhase(game);
       return;
     }
@@ -241,7 +270,9 @@ export function damageBoss(game, dmg, hx, hy, opts = null) {
         recent += b._dmgWindow[i].d;
       }
     }
-    const softBudget = Math.max(45, b.maxHp * 0.14);
+    const softBudget = b.crackedTimer > 0
+      ? Math.max(BOSS_CFG.DPS_CAP_CRACK_MIN, b.maxHp * BOSS_CFG.DPS_CAP_CRACK_RATIO)
+      : Math.max(BOSS_CFG.DPS_CAP_BASE_MIN, b.maxHp * BOSS_CFG.DPS_CAP_BASE_RATIO);
     const fullRoom = Math.max(0, softBudget - recent);
     if (finalDmg > fullRoom && !opts?.capExempt) { // W6-M7 S1b: vehicle ram skips the softening but is still booked below
       finalDmg = fullRoom + (finalDmg - fullRoom) * 0.25;
@@ -249,7 +280,16 @@ export function damageBoss(game, dmg, hx, hy, opts = null) {
     b._dmgWindow.push({ t: now, d: finalDmg });
   }
 
+  if (game._instantShot) game._instantShot.hit = true;
+  if (b.poisonTimer > 0 && !opts?.isPoisonTick) {
+    b.poisonTimer = Math.min(CHAR_POISON_CFG.DURATION, b.poisonTimer + CHAR_POISON_CFG.EXTEND_PER_HIT);
+    if (game.player?.characterId === 'red' && (game.player?.charPassiveLevel || 0) >= 1) {
+      finalDmg *= CHAR_POISON_CFG.LV1_VULN_MULT;
+    }
+  }
   b.hp -= finalDmg;
+  if (dmg < 500) refreshComboTimer(game, SCORING_CFG.BOSS_HOLD_THROTTLE);
+  game.audio.playHitImpact('metal', 0, b.hp <= 0);
   b.flash = 0.08;
   // W6-M9: part routing. opts.part (id) > opts.noPart > hit-point lookup; debug instakill (>=500) only hits the body.
   let hitPart = null;
@@ -277,6 +317,11 @@ export function damageBoss(game, dmg, hx, hy, opts = null) {
     const isFinal = game.stageIndex === STAGES.length - 1;
     const bossPts = isFinal ? 15000 : 5000 + game.stageIndex * 1000;
     game.addScore(bossPts, b.x, b.y - 160, `BOSS DESTROYED! +${bossPts}`, '#ffe94d');
+    const beforeCoins = (game.pickups || []).length;
+    game.spawnTadpoleCoins?.(b.x, b.y - 120, BOSS_CFG.BOSS_DEATH_COIN_COUNT, BOSS_CFG.BOSS_DEATH_COIN_VALUE);
+    for (let ci = beforeCoins; ci < (game.pickups || []).length; ci++) {
+      game.pickups[ci].bossCoin = true;
+    }
     game.audio.stopBgm();
     game.audio.playMissionComplete(isFinal);
     game.audio?.announce(isFinal ? 'victory' : 'clear');
@@ -308,12 +353,43 @@ export const BOSS_MOVES = {
 };
 
 const atk = (game, t, fn) => { const b = game.boss; b.state = 'attack'; b.stateTimer = t; fn(game); };
+const atkWindup = (game, moveId, t, fn, color = '#ffe05c') => {
+  const b = game.boss;
+  const part = Array.isArray(b.parts) ? b.parts.find((p) => !p.broken && p.moves.includes(moveId)) : null;
+  b.state = 'attack_windup';
+  b.stateTimer = BOSS_CFG.ATTACK_WINDUP_SEC;
+  b._windupMax = BOSS_CFG.ATTACK_WINDUP_SEC;
+  b._windupMoveId = moveId;
+  b._windupPartId = part ? part.id : null;
+  b._windupAfterTime = Math.max(BOSS_CFG.ATTACK_MIN_RECOVERY, t - BOSS_CFG.ATTACK_WINDUP_SEC);
+  b._windupFireFn = fn;
+  b._windupColor = color;
+  game.audio?.playEnemyTelegraph?.('astro');
+};
+
+export function getBossWindupAnchor(game) {
+  const b = game.boss;
+  if (!b) return { x: 0, y: 0 };
+  if (b.state === 'bomb_run') {
+    const bay = b.parts?.find((p) => !p.broken && p.id === 'bomb_bay');
+    return bay ? getPartAnchorWorld(game, bay) : { x: b.x, y: b.y - 10 };
+  }
+  if (b._windupPartId) {
+    const p = b.parts?.find((x) => !x.broken && x.id === b._windupPartId);
+    if (p) return getPartAnchorWorld(game, p);
+  }
+  const id = b._windupMoveId;
+  if (id === 'volley') return { x: b.x - 105, y: b.y - 155 };
+  if (id === 'spread') return { x: b.x - 95, y: b.y - 125 };
+  if (id === 'torpedo') return { x: b.x - 110, y: GROUND_Y - 56 };
+  return { x: b.x - 40, y: b.y - 120 };
+}
 
 // pattern -> move id -> starter (each is the body of the old branch)
 const MOVE_START = {
   ram_tank: {
     charge: (g) => startBossCharge(g, '⚠ RAM CHARGE! 跳上平台躲避!'),
-    volley: (g) => atk(g, 1.3, bossFireVolley),
+    volley: (g) => atkWindup(g, 'volley', 1.3, bossFireVolley, '#ffae38'),
     mortar: (g) => atk(g, 1.5, bossFireMortar),
   },
   scorpion: {
@@ -322,33 +398,33 @@ const MOVE_START = {
     lunge: (g) => startBossCharge(g, '⚠ SCORPION LUNGE! 跳上平台躲避!'),
   },
   hydro_barge: {
-    spread: (g) => atk(g, 1.3, (x) => bossFireSpread(x, 5, '#4df2ff', 330)),
+    spread: (g) => atkWindup(g, 'spread', 1.3, (x) => bossFireSpread(x, 5, '#4df2ff', 330), '#4df2ff'),
     mortar: (g) => atk(g, 1.4, bossFireMortar),
     rush: (g) => startBossCharge(g, '⚠ HYDRO RUSH! 冲锋水艇来袭!'),
   },
   drill_quake: {
     quake: (g) => startStalactiteQuake(g),
-    spread: (g) => atk(g, 1.3, (x) => bossFireSpread(x, 5, '#c07bff', 320)),
+    spread: (g) => atkWindup(g, 'spread', 1.3, (x) => bossFireSpread(x, 5, '#c07bff', 320), '#c07bff'),
     drill: (g) => startBossCharge(g, '⚠ MEGA DRILL CHARGE! 巨钻突刺!'),
   },
   dreadnought: {
-    volley: (g) => atk(g, 1.35, bossFireVolley),
+    volley: (g) => atkWindup(g, 'volley', 1.35, bossFireVolley, '#ffae38'),
     mortar: (g) => atk(g, 1.4, bossFireMortar),
-    torpedo: (g) => atk(g, 1.4, bossFireSeaTorpedoes),
+    torpedo: (g) => atkWindup(g, 'torpedo', 1.4, bossFireSeaTorpedoes, '#ff6b4a'),
   },
   kraken_sub: {
     homing: (g) => atk(g, 1.35, bossFireHomingTorpedoes),
-    ring: (g) => atk(g, 1.4, (x) => bossFireRadialRing(x, x.boss.phase >= 2 ? 10 : 7, '#4df2ff')),
+    ring: (g) => atkWindup(g, 'ring', 1.4, (x) => bossFireRadialRing(x, x.boss.phase >= 2 ? 10 : 7, '#4df2ff'), '#4df2ff'),
     mortar: (g) => atk(g, 1.3, bossFireMortar),
   },
   sky_zeppelin: {
     bomb: (g) => startZeppelinBombRun(g),
     vlaser: (g) => startBossLaser(g, 'vertical', g.player.x, '#5cf2ff'),
-    spread: (g) => atk(g, 1.25, (x) => bossFireSpread(x, 5, '#ff8c2b', 340)),
+    spread: (g) => atkWindup(g, 'spread', 1.25, (x) => bossFireSpread(x, 5, '#ff8c2b', 340), '#ff8c2b'),
   },
   galactic_emperor: {
     hlaser: (g) => startBossLaser(g, 'horizontal', Math.max(190, Math.min(GROUND_Y - 50, g.player.y - 40)), '#ff3b7c'),
-    ring: (g) => atk(g, 1.25, (x) => bossFireRadialRing(x, x.boss.phase >= 2 ? 12 : 8, '#d67bff')),
+    ring: (g) => atkWindup(g, 'ring', 1.25, (x) => bossFireRadialRing(x, x.boss.phase >= 2 ? 12 : 8, '#d67bff'), '#d67bff'),
     homing: (g) => atk(g, 1.3, bossFireHomingTorpedoes),
   },
 };
@@ -434,6 +510,17 @@ export function updateBossMain(game, dt) {
         }
       }
     }
+  } else if (b.state === 'attack_windup') {
+    if (b.stateTimer <= 0) {
+      const fireFn = b._windupFireFn;
+      const afterT = b._windupAfterTime || BOSS_CFG.ATTACK_MIN_RECOVERY;
+      b._windupFireFn = null;
+      b._windupMoveId = null;
+      b._windupPartId = null;
+      b.state = 'attack';
+      b.stateTimer = afterT;
+      if (typeof fireFn === 'function') fireFn(game);
+    }
   } else if (b.state === 'attack') {
     if (b.stateTimer <= 0) { b.state = 'patrol'; b.stateTimer = b.phase >= 2 ? 1.05 : 1.55; }
   } else if (b.state === 'laser_windup') {
@@ -461,7 +548,12 @@ export function updateBossMain(game, dt) {
     if (Math.abs(b.x - 50 - game.player.x) < 95 - (22 - game._playerHurtBox().halfW) && game.player.y > GROUND_Y - 95) game.hurtPlayer(28, { heavy: true });
     if (b.x <= b.arenaLeft + 160 || b.stateTimer <= 0) { b.state = 'return'; b.stateTimer = 1.75; game.shake = 7; }
   } else if (b.state === 'bomb_run') {
-    // Sky Zeppelin carpet bombing pass!
+    // Sky Zeppelin carpet bombing pass (with brief internal telegraph windup)!
+    if ((b._bombWindup || 0) > 0) {
+      b._bombWindup = Math.max(0, b._bombWindup - dt);
+      b.x += (game.nextFxRandom() - 0.5) * 3;
+      return;
+    }
     b.x -= 360 * dt;
     b.bombTick = (b.bombTick || 0) - dt;
     if (b.bombTick <= 0) {
@@ -518,7 +610,8 @@ export function startBossLaser(game, axis, coord, color) {
 export function startZeppelinBombRun(game) {
   const b = game.boss;
   b.state = 'bomb_run';
-  b.stateTimer = 1.85;
+  b._bombWindup = BOSS_CFG.BOMB_RUN_WINDUP_SEC;
+  b.stateTimer = 1.85 + BOSS_CFG.BOMB_RUN_WINDUP_SEC;
   b.bombTick = 0.15;
   game.audio.playBossWarning();
   game.particles.addPopup(b.x - 40, b.y - 165, '⚠ CARPET BOMBING! 躲避轰炸!', '#ffbe3d', 1.2);
@@ -553,7 +646,7 @@ export function updateBossHazards(game, dt) {
       const isShell = hz.kind === 'artillery' || hz.kind === 'meteor';
       game.enemyBullets.push({
         kind: isShell ? 'mortar' : 'stalactite',
-        x: hz.x,
+        x: hz.kind === 'meteor' ? hz.x + METEOR_SPAWN_DRIFT_X : hz.x,
         y: 10,
         vx: hz.kind === 'meteor' ? -70 : 0,
         vy: isShell ? 280 : 320,

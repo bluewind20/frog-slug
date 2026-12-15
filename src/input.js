@@ -2,6 +2,8 @@
 import { getStickScale } from './touchCustom.js';
 import { VIEW_WIDTH, VIEW_HEIGHT } from './constants.js';
 
+const TOUCH_STICK_ZONE_RATIO = 0.46; // 触屏左半区浮摇杆响应宽度占比（原 0.40）
+
 export class InputManager {
   constructor(canvas) {
     this.canvas = canvas;
@@ -31,8 +33,8 @@ export class InputManager {
         this.justPressed.add(e.code);
       }
       this.down.add(e.code);
-      // Movement keys (WASD/Arrows) coexist with mouse aim; only pure-keyboard fire after mouse idle reverts to keyboard aim
-      if (['KeyJ', 'KeyZ'].includes(e.code) && !this.mouseDownLeft && (performance.now() - this._lastMouseAt > 2500)) {
+      // Movement keys (WASD/Arrows) coexist with mouse aim; pure-keyboard fire (J/Z) while LMB isn't held reverts to keyboard aim
+      if (['KeyJ', 'KeyZ'].includes(e.code) && !this.mouseDownLeft) {
         this.usingMouseAim = false;
       }
     };
@@ -133,11 +135,15 @@ export class InputManager {
 
   // PWA P3b: floating left stick + right-hand action buttons, all via pointer events (multi-touch by pointerId).
   _initTouchControls() {
-    const DEAD = 0.3, SIN22 = 0.383;
+    const TOUCH_BTN_SLIP_MARGIN_PX = 22; // 触屏按钮指尖滑出边界滞回容错环(px)
+    const STICK_DEAD_ENTER = 0.30;       // 浮摇杆离开死区进入阈值
+    const STICK_DEAD_EXIT = 0.20;        // 浮摇杆回落死区退出阈值（施密特滞回）
+    const STICK_DIR_ENTER = 0.383;       // 浮摇杆 8 向进入阈值 (sin 22.5°)
+    const STICK_DIR_EXIT = 0.26;         // 浮摇杆 8 向退出阈值（施密特滞回）
     const stickR = () => 50 * getStickScale();
     this._touchHeld = new Set();
-    const btnPtrs = new Map(); // pointerId -> code
-    let stick = null;          // { id, cx, cy, dirs:Set }
+    const btnPtrs = new Map(); // pointerId -> { code, rect }
+    let stick = null;          // { id, cx, cy, dirs:Set, active:boolean }
     const base = document.createElement('div');
     base.id = 'touch-stick-base';
     const knob = document.createElement('div');
@@ -147,7 +153,7 @@ export class InputManager {
 
     const sync = () => {
       const want = new Set();
-      for (const v of btnPtrs.values()) for (const c of v.split(' ')) want.add(c);
+      for (const v of btnPtrs.values()) for (const c of v.code.split(' ')) want.add(c);
       if (stick) for (const d of stick.dirs) want.add(d);
       for (const c of [...this._touchHeld]) {
         if (!want.has(c)) {
@@ -165,10 +171,10 @@ export class InputManager {
         }
       }
     };
-    const codeAt = (x, y) => {
+    const btnAt = (x, y) => {
       const el = document.elementFromPoint(x, y);
       const b = el && el.closest ? el.closest('#touch-controls [data-key]') : null;
-      return b ? b.getAttribute('data-key') : null;
+      return b ? { code: b.getAttribute('data-key'), rect: b.getBoundingClientRect() } : null;
     };
     const isTouchMode = () => document.body.classList.contains('is-touch');
     const showStick = (on) => { base.style.opacity = on ? '1' : '0'; };
@@ -181,15 +187,21 @@ export class InputManager {
       let dx = x - stick.cx, dy = y - stick.cy;
       const len = Math.hypot(dx, dy);
       stick.moved = Math.max(stick.moved, len);
-      const clamp = Math.min(len, stickR());
+      const r = stickR();
+      const clamp = Math.min(len, r);
       const kx = len > 0 ? dx / len * clamp : 0, ky = len > 0 ? dy / len * clamp : 0;
       placeStick(stick.cx, stick.cy, kx, ky);
       const dirs = new Set();
-      if (len / stickR() >= DEAD) {
-        if (dx / len < -SIN22) dirs.add('ArrowLeft');
-        if (dx / len > SIN22) dirs.add('ArrowRight');
-        if (dy / len < -SIN22) dirs.add('ArrowUp');
-        if (dy / len > SIN22) dirs.add('ArrowDown');
+      const norm = r > 0 ? len / r : 0;
+      const active = stick.active ? norm >= STICK_DEAD_EXIT : norm >= STICK_DEAD_ENTER;
+      stick.active = active;
+      if (active && len > 0) {
+        const ux = dx / len, uy = dy / len;
+        const prev = stick.dirs;
+        if (ux < -(prev.has('ArrowLeft') ? STICK_DIR_EXIT : STICK_DIR_ENTER)) dirs.add('ArrowLeft');
+        if (ux > (prev.has('ArrowRight') ? STICK_DIR_EXIT : STICK_DIR_ENTER)) dirs.add('ArrowRight');
+        if (uy < -(prev.has('ArrowUp') ? STICK_DIR_EXIT : STICK_DIR_ENTER)) dirs.add('ArrowUp');
+        if (uy > (prev.has('ArrowDown') ? STICK_DIR_EXIT : STICK_DIR_ENTER)) dirs.add('ArrowDown');
       }
       stick.dirs = dirs;
     };
@@ -201,26 +213,34 @@ export class InputManager {
         return;
       }
       if (e.pointerType === 'touch' || e.pointerType === 'pen') this._lastTouchDown = performance.now();
-      const code = codeAt(e.clientX, e.clientY);
-      if (code) {
+      const hit = btnAt(e.clientX, e.clientY);
+      if (hit) {
         e.preventDefault();
-        btnPtrs.set(e.pointerId, code);
+        btnPtrs.set(e.pointerId, hit);
         sync();
         return;
       }
       if (!isTouchMode() || stick || e.pointerType === 'mouse') return;
-      if (e.clientX > window.innerWidth * 0.4) return;
+      if (e.clientX > window.innerWidth * TOUCH_STICK_ZONE_RATIO) return;
       if (e.target && e.target.closest && e.target.closest('#touch-gear, #touch-menu, #touch-menu-backdrop')) return;
       e.preventDefault();
-      stick = { id: e.pointerId, cx: e.clientX, cy: e.clientY, dirs: new Set(), t0: performance.now(), moved: 0 };
+      stick = { id: e.pointerId, cx: e.clientX, cy: e.clientY, dirs: new Set(), active: false, t0: performance.now(), moved: 0 };
       showStick(true);
       updateStick(e.clientX, e.clientY);
       sync();
     };
     const onMove = (e) => {
       if (btnPtrs.has(e.pointerId)) {
-        const code = codeAt(e.clientX, e.clientY);
-        if (code) btnPtrs.set(e.pointerId, code); else btnPtrs.delete(e.pointerId);
+        const hit = btnAt(e.clientX, e.clientY);
+        if (hit) {
+          btnPtrs.set(e.pointerId, hit);
+        } else {
+          const cur = btnPtrs.get(e.pointerId);
+          const r = cur && cur.rect;
+          const outX = r ? Math.max(r.left - e.clientX, e.clientX - r.right, 0) : Infinity;
+          const outY = r ? Math.max(r.top - e.clientY, e.clientY - r.bottom, 0) : Infinity;
+          if (Math.hypot(outX, outY) > TOUCH_BTN_SLIP_MARGIN_PX) btnPtrs.delete(e.pointerId);
+        }
         sync();
       }
       if (stick && stick.id === e.pointerId) {

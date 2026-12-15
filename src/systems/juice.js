@@ -1,13 +1,15 @@
 // T5: Game Feel & Juice — Weapon Recoil/Shake, Tiered Hitstop, Real-dt SlowMo & CamZoom, Frog Expressions, Grandpa Quotes
 
+export const RECOIL_MIN_AIM_X = 0.15; // 水平瞄准分量低于此阈值（朝天/朝地）时不施加水平后坐力
+
 export const WEAPON_JUICE = {
   // recoilX: legacy pixel value (kept for reference); recoilImp: W4-M1 velocity impulse (px/s); kick: visual gun kick 0..1
   P: { shake: 0.8, recoilX: 0, recoilImp: 0, kick: 0.35, flash: 0 },
   H: { shake: 2.2, recoilX: 1, recoilImp: 55, kick: 0.55, flash: 0 },
   S: { shake: 5.5, recoilX: 4, recoilImp: 230, kick: 1.0, flash: 0 },
   R: { shake: 6.5, recoilX: 10, recoilImp: 300, kick: 1.0, flash: 0 },
-  L: { shake: 0, recoilX: 0, recoilImp: 0, kick: 0.4, flash: 0 },
-  F: { shake: 0, recoilX: 0, recoilImp: 0, kick: 0.3, flash: 0 },
+  L: { shake: 2.2, recoilX: 0, recoilImp: 0, kick: 0.4, flash: 0 },
+  F: { shake: 0.8, recoilX: 0, recoilImp: 0, kick: 0.3, flash: 0 },
   C: { shake: 1.5, recoilX: 0, recoilImp: 40, kick: 0.6, flash: 0.08 },
   G: { shake: 2.5, recoilX: 2, recoilImp: 90, kick: 0.7, flash: 0 },
   FS: { shake: 6.0, recoilX: 5, recoilImp: 250, kick: 1.0, flash: 0 },
@@ -66,8 +68,11 @@ export function applyWeaponJuice(game, weaponKey) {
   if (cfg.shake > 0) game.shake = Math.max(game.shake, cfg.shake);
   const p = game.player;
   if (p && !p.inSlug) {
-    // W4-M1: recoil is a velocity impulse (smoothly damped in _updatePlayer), never a positional teleport
-    if (cfg.recoilImp > 0) p.recoilVx = -p.facing * cfg.recoilImp;
+    // W4-M1: recoil is a velocity impulse (smoothly damped in _updatePlayer), projected by horizontal aim component
+    if (cfg.recoilImp > 0) {
+      const horizRecoil = Math.abs(p.aimX || 0) > RECOIL_MIN_AIM_X ? -p.aimX * cfg.recoilImp : 0;
+      if (horizRecoil) p.recoilVx = horizRecoil;
+    }
     p.kickVisual = Math.max(p.kickVisual || 0, cfg.kick || 0);
     p.fireAnim = 0.28; // W6-M4 S1: read-only 'recently fired' timer for the render layer
   }

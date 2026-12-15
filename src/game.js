@@ -7,12 +7,12 @@ import { initRoutes, updateRoutes, describeRoute } from './systems/routes.js';
 import { initHiddenZones, updateHiddenZones, getZoneIsolation, describeZone } from './systems/hiddenZones.js';
 import { hydrateProp, hydratePow } from './systems/entityInit.js';
 import { STAGES, createStageData, pickWeightedWeapon, WORLD_WIDTH, VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from './level.js';
-import { getHpTierId, heartUnit, healPlayer } from './systems/hpTier.js';
-import { vehicleDef, vehicleBodyScale, isFreeFlight, vehicleHurtChip, initVehicleRam, tryVehicleRam, updateVehicleRam, scheduleVehicleSupply, vehicleJumpOverride, onVehicleLand, vehicleSpeedOverride, isSkimming, applySkimPin, updateStriderTail, fireStriderSplash, updateBeetle, updateDragonflyDive, updateJetAfterburner, isBurrowed, WALL_KINDS } from './systems/vehicles.js';
+import { getHpTierId, getPlayerHearts, heartUnit, healPlayer } from './systems/hpTier.js';
+import { vehicleDef, vehicleBodyScale, isFreeFlight, vehicleHurtChip, initVehicleRam, tryVehicleRam, updateVehicleRam, scheduleVehicleSupply, vehicleJumpOverride, onVehicleLand, vehicleSpeedOverride, isSkimming, applySkimPin, updateStriderTail, fireStriderSplash, updateBeetle, updateDragonflyDive, updateJetAfterburner, isBurrowed, WALL_KINDS, HOP_CHARGE_MOVE_MULT } from './systems/vehicles.js';
 import { getStageCardRects, getTitleRects } from './hud.js';
 import { renderGameWorld } from './render/worldRenderer.js';
 import { createTongueState, updateTongue } from './systems/tongue.js';
-import { enterForm, exitForm, updateForm, getFormMoveMult, formBlocksJump, formBlocksGrenade, fireFormWeapon, applyFormDamage, fireCdMult, describeForm, initFormSources } from './systems/frogForms.js';
+import { enterForm, exitForm, updateForm, getFormMoveMult, formBlocksJump, formBlocksGrenade, fireFormWeapon, applyFormDamage, fireCdMult, describeForm, initFormSources, FORM_CFG } from './systems/frogForms.js';
 import { updateGoatBrain, onEnemyKilledGoatBrain, GOAT_CFG } from './systems/goatBrain.js';
 import {
   createJuiceState,
@@ -33,6 +33,11 @@ import {
   applySlimeSlow,
   grantSlimeCoating,
   getUpgradedBaseAmmo,
+  isFusionWeapon,
+  computeFusionAmmo,
+  getFusionPartnerWeapons,
+  FUSION_WEAPONS,
+  FUSION_CONSTANTS,
   SLIME_CFG,
 } from './systems/fusion.js';
 import {
@@ -45,6 +50,7 @@ import {
 } from './systems/difficulty.js';
 import {
   getWeaponUpgradeSpec,
+  getEquippedKillVfx,
   spawnTadpoleCoins,
   collectTadpoleCoin,
   playKillVfx,
@@ -55,6 +61,8 @@ import {
   applyChargeJumpPower,
   updateFrogAbilitiesPostMove,
   addCroakEnergy,
+  hasAbility,
+  breakCamouflageForAmbush,
   FROG_ABILITIES_CFG,
 } from './systems/frogAbilities.js';
 import {
@@ -92,6 +100,8 @@ import './mechanics/space.js';
 import {
   createVillageState,
   updateVillage,
+  getBuildingLevel,
+  VILLAGE_LV3_CFG,
 } from './systems/village.js';
 import {
   getSelectedCharacter,
@@ -100,6 +110,8 @@ import {
   applyCharacterStatsToPlayer,
   applyPoisonToEnemy,
   updateCharacterEffects,
+  CHAR_POISON_CFG,
+  DOJO_PASSIVE_CFG,
 } from './systems/characters.js';
 import {
   createModeState,
@@ -141,19 +153,64 @@ import {
   getAssistMultiplier,
   updateScoring,
   registerKill,
+  refreshComboTimer,
   markSpecialChallenge,
   registerPlayerDamage,
   registerShotFired,
   registerShotHit,
+  SCORING_CFG,
 } from './systems/scoring.js';
 
 const CABIN_CEIL_Y = 170; // W6-M6 S8: sky route B cabin ceiling (player feet y >= 170)
 const STORAGE_KEY = 'frog_slug_high_score_v2';
 const HITSTOP_SKIP_KEYS = new Set(['KeyP', 'Escape', 'KeyM', 'KeyR']);
 const CRUSHABLE_ENEMY_TYPES = new Set(['rifle', 'charger', 'pyro', 'bazooka', 'shield', 'astro', 'diver']);
+const MELEE_VERTICAL_AIM_CUTOFF = 0.65;      // 抬头/低头仰俯角超过此值时不触发近战舌击截胡
+const MELEE_HOLD_REACH_X = 56;               // 连射/自动连射下轻武器极近身触发舌击水平距离
+const ENEMY_FIRE_VIEW_PAD = 12;              // 普通敌兵允许进入射击蓄力的屏内安全边距(px)
+const HEAVY_FIRE_VIEW_PAD = 20;              // 宽体敌兵(bunker/turret)右侧视野放宽边距(px)
+const BUNKER_REINFORCE_VIEW_PAD = 60;        // 碉堡允许刷出增援的右侧屏外容差(px)
+const MELEE_HOLD_REACH_Y = 42;               // 连射/自动连射下极近身触发舌击垂直距离
+const MELEE_PROP_TAP_REACH_X = 46;           // 点射时木箱触发舌击的极近距离阈值
+const HEAVY_BURST_WEAPONS = new Set(['R', 'S', 'L', 'FS', 'GR']); // 重型/爆发武器点射不被木箱抢枪口
+const AIR_MOMENTUM_DRAG = 220;               // 空中顺向超速时的微弱空气阻力，保留荡索甩飞动量
+const VEHICLE_BOARD_MIN_INVULN = 0.65;       // 上车保底无敌时长(秒)，不倒扣原有更长无敌帧
+const VEHICLE_AUTOBOARD_RISE_VY = -80;       // 起跳上升速度快于此阈值时不自动强吸上车
+const VEHICLE_HIT_MICRO_HITSTOP = 0.024;     // 载具受击微顿帧时长(秒)
+const VEHICLE_DESTROY_HITSTOP = 0.045;       // 载具爆车弹射顿帧时长(秒)
+const VEHICLE_DESTROY_KNOCK_VX = 140;        // 爆车弹射水平后撤脱险速度
+const EMPTY_AMMO_CUE_COOLDOWN = 0.45;        // 空炮弹/空手雷提示节流间隔(秒)
+const STRAFE_REAR_THREAT_RANGE = 240;        // 自瞄倒退锁定时背后此距离内有敌兵立刻解锁转身
+const STRAFE_BACK_BREAK_SEC = 0.35;          // 持续按反方向超过此时长解除自瞄倒退锁定
+const PLATFORM_DROP_TAP_WINDOW = 0.28;       // 桌面端双击↓穿落平台窗口(秒)
+const PLATFORM_DROP_TAP_WINDOW_TOUCH = 0.36; // 触屏端双击↓穿落平台放宽窗口(秒)
+const DESERT_SAND_WIND_PUSH = 68;            // 沙漠沙暴地面逆风推力(px/s)
+const DESERT_SAND_WIND_HIGH_PUSH = 34;       // 沙漠沙暴高台逆风推力(px/s，地面推力减半)
+const DESERT_HIGH_GROUND_OFFSET = 40;        // 距地面超过此高度视为站上高台(px)
+const LOCK_EMPTY_SPAWN_LEAD_SEC = 0.45;      // 非 Boss 锁屏战场上无活敌时，最近待刷波次前移至此秒数内出场
+const FLAME_PIERCE_HIT_CD = 0.18;            // 火焰穿透弹(F/FS)对同一敌人的内置命中冷却(秒)
+const FLAME_ENEMY_DMG = 2.6;                 // 辣椒喷火单火球对小怪基础伤害（原 2.3）
+const BOSS_DMG_MULT_F = 0.78;                // 辣椒喷火对 Boss 伤害系数（原 0.60）
+const BOSS_DMG_MULT_FS = 0.68;               // 龙息霰弹对 Boss 伤害系数（原 0.52）
+const BOSS_DMG_MULT_GR_MINI = 0.68;          // 蜂巢子导弹对 Boss 伤害系数（原 0.50）
+const BOSS_DMG_MULT_G = 0.80;                // 蚊群追踪弹对 Boss 伤害系数（原 1.00）
+const SHOTGUN_BOSS_BASE_DMG = 14;            // 芦苇散弹对 Boss 基础伤害（原 11）
+const SHOTGUN_BOSS_CLOSE_DIST = 150;         // 芦苇散弹贴脸 Boss 暴击距离(px)
+const SHOTGUN_BOSS_CLOSE_MULT = 1.2;         // 芦苇散弹贴脸 Boss 暴击倍率
+const TESLA_SOLO_BOSS_BONUS = 0.60;          // 雷鸣电弧命中孤立 Boss 时的过载回环电弧追加伤害系数
+const TESLA_BOSS_CHAIN_CHECK_R = 320;        // 雷鸣电弧判定 Boss 周围是否存在可连锁小怪的半径(px)
+const MELEE_CROAK_GAIN = 8;                  // 贴脸舌击命中获得的呱鸣能量
+const MELEE_KILL_BONUS_SCORE = 150;          // 贴脸舌击绝杀额外赏金
+const SLIME_VULN_MULT = 1.25;                // 黏液减速小怪/精英受到的易伤倍率
 const damp60 = (k, dt) => Math.pow(k, dt * 60);
 const chance60 = (p, dt) => 1 - Math.pow(1 - p, dt * 60);
 
+
+// Polish E3/E4/E6 可调常量
+const GAMEOVER_INPUT_LOCK_SEC = 0.6;   // 战役 Game Over 结算防误触冷却(s)
+const VICTORY_INPUT_LOCK_SEC = 0.4;    // 通关结算页防误触冷却(s)（<=0.45 兼容 verify_W6_M12_tally）
+const CHAR_LOCK_HINT_SEC = 2.6;        // 标题页仅解锁 1 名角色时的提示气泡时长(s)
+const LIVES_FLASH_SEC = 0.6;           // 掉 1 条命时 HUD LIVES 闪红放大时长(s)
 
 export class FrogSlugGame {
   constructor(canvas, assets, input, audio) {
@@ -598,16 +655,24 @@ export class FrogSlugGame {
     spawnStageCollectible(this);
     initEnvNarrative(this);
 
-    // T9: Apply Frog Village Supply Start Buff if equipped
+    // T9 / D9: Apply Frog Village Supply Start Buff (isolated from arcade & boss_rush)
     const startBuff = this.save?.village?.startBuff;
-    if (startBuff === 'shield') {
-      this.player.shield = Math.max(this.player.shield, 60);
-    } else if (startBuff === 'weapon_H') {
-      this.player.weapon = 'H';
-      this.player.ammo = getUpgradedBaseAmmo('H', this.save);
-    } else if (startBuff === 'weapon_L') {
-      this.player.weapon = 'L';
-      this.player.ammo = getUpgradedBaseAmmo('L', this.save);
+    const allowStartBuff = this.mode?.type !== 'arcade' && this.mode?.type !== 'boss_rush';
+    if (allowStartBuff && startBuff) {
+      const supplyLv3 = getBuildingLevel(this.save, 'supply') >= 3;
+      if (startBuff === 'shield') {
+        const addShield = supplyLv3 ? VILLAGE_LV3_CFG.SUPPLY_SHIELD : 60;
+        this.player.shield = Math.min(80, (this.player.shield || 0) + addShield);
+      } else if (startBuff === 'weapon_H') {
+        this.player.weapon = 'H';
+        this.player.ammo = getUpgradedBaseAmmo('H', this.save);
+      } else if (startBuff === 'weapon_L') {
+        this.player.weapon = 'L';
+        this.player.ammo = getUpgradedBaseAmmo('L', this.save);
+      }
+      if (supplyLv3) {
+        this.player.bombs = (this.player.bombs || 0) + VILLAGE_LV3_CFG.SUPPLY_BONUS_BOMBS;
+      }
     }
   }
 
@@ -648,10 +713,13 @@ export class FrogSlugGame {
     return enterMode(this, 'campaign', { stageIndex, preserveCampaign });
   }
 
-  // W6-S5: only opts.major banners are big center text; everything else is a short top strip (<=1.2s)
+  // W6-S5 / E5: only opts.major banners are big center text; others default <=1.2s unless opts.keepDuration; explicit opts.priority protects tutorial banners
   showBanner(title, sub = '', color = '#fff26b', duration = 2.0, style = 'normal', opts = {}) {
     const major = !!(opts && opts.major);
-    this.banner = { title, sub, color, timer: major ? duration : Math.min(duration, 1.2), style, major };
+    const prio = opts?.priority || 0;
+    if (!major && this.banner && this.banner.timer > 0.3 && (this.banner.priority || 0) > prio) return;
+    const dur = (major || opts?.keepDuration) ? duration : Math.min(duration, 1.2);
+    this.banner = { title, sub, color, timer: dur, style, major, priority: prio };
   }
 
   get scoreMultiplier() {
@@ -715,6 +783,7 @@ export class FrogSlugGame {
     }
 
     if (this.state === 'title') {
+      if (this._charLockHintTimer > 0) this._charLockHintTimer = Math.max(0, this._charLockHintTimer - rawDt);
       this._updateTitleInput();
       return;
     }
@@ -729,7 +798,7 @@ export class FrogSlugGame {
       return;
     }
 
-    if (this.input.restartPressed && this.state !== 'title' && this.state !== 'victory_seq' && this.mode?.type !== 'arcade') {
+    if (this.input.restartPressed && this.state !== 'title' && this.state !== 'victory_seq' && this.state !== 'gameover' && this.mode?.type !== 'arcade') {
       this.restartCurrentMode();
       return;
     }
@@ -761,7 +830,8 @@ export class FrogSlugGame {
           }
         }
       }
-      if (this.input.startPressed || this.input.mouseJustLeft) {
+      const revReady = !this.scoring || (this.scoring.revealTimer || 0) >= VICTORY_INPUT_LOCK_SEC;
+      if (revReady && (this.input.startPressed || this.input.mouseJustLeft)) {
         if (this.scoring && !this.scoring.revealSkipped && this.scoring.revealTimer < (isArcadeTally ? 3.3 : 1.8)) {
           this.scoring.revealSkipped = true;
           this.scoring.revealTimer = isArcadeTally ? 3.4 : 5.0;
@@ -795,8 +865,28 @@ export class FrogSlugGame {
 
     if (this.state === 'gameover') {
       this.player.deathAnim = (this.player.deathAnim || 0) + rawDt;
-      if (this.input.startPressed || this.input.mouseJustLeft) {
-        this.restartCurrentMode();
+      if (this.player.deathAnim >= GAMEOVER_INPUT_LOCK_SEC) {
+        const isCampaign = !this.mode || this.mode.type === 'campaign';
+        if (this.input.anyPressed(['Enter', 'Space', 'KeyR'])) {
+          this.restartCurrentMode();
+        } else if (isCampaign && this.input.justPressed.has('KeyV')) {
+          this.enterVillage();
+        } else if (this.input.justPressed.has('Escape')) {
+          this.returnToTitle();
+        } else if (this.input.mouseJustLeft) {
+          const mx = this.input.clickCanvasX;
+          const my = this.input.clickCanvasY;
+          if (this.input.touchMode) {
+            if (isCampaign) {
+              if (mx >= 250 && mx <= 465 && my >= 404 && my <= 456) this.restartCurrentMode();
+              else if (mx >= 495 && mx <= 710 && my >= 404 && my <= 456) this.enterVillage();
+            } else if (mx >= 372 && mx <= 588 && my >= 404 && my <= 456) {
+              this.restartCurrentMode();
+            }
+          } else {
+            this.restartCurrentMode();
+          }
+        }
       }
       return;
     }
@@ -954,9 +1044,16 @@ export class FrogSlugGame {
         const ey = firstBlast ? this.boss.y - 90 : this.boss.y - 40 - this.nextFxRandom() * 160;
         this.particles.spawnExplosion(ex, ey, firstBlast ? 3.0 : 1.6);
         this.audio.playExplosion(true);
-        this.shake = 10;
+        this.shake = Math.max(this.shake, 10);
       }
       if (this.boss.dyingTimer <= 0) {
+        for (let ci = this.pickups.length - 1; ci >= 0; ci--) {
+          const pk = this.pickups[ci];
+          if (pk.kind === 'COIN' && pk.bossCoin) {
+            collectTadpoleCoin(this, pk);
+            this.pickups.splice(ci, 1);
+          }
+        }
         settleModeBossVictory(this);
       }
     }
@@ -968,8 +1065,15 @@ export class FrogSlugGame {
       return;
     }
     if (this.input.justPressed.has('Tab')) {
-      cycleCharacter(this, 1);
-      this.audio.playStageSelect();
+      const prevId = this.save?.selectedCharacter || 'green';
+      const next = cycleCharacter(this, 1);
+      if (next.id === prevId) {
+        this.audio.playShieldHit();
+        this._charLockHintTimer = CHAR_LOCK_HINT_SEC;
+      } else {
+        this.audio.playStageSelect();
+        this._charLockHintTimer = 0;
+      }
       return;
     }
     if (this.input.justPressed.has('KeyC')) {
@@ -1030,8 +1134,15 @@ export class FrogSlugGame {
       }
       // T13: Click Character Selector button on title screen
       if (inR(tr.char)) {
-        cycleCharacter(this, 1);
-        this.audio.playStageSelect();
+        const prevId = this.save?.selectedCharacter || 'green';
+        const next = cycleCharacter(this, 1);
+        if (next.id === prevId) {
+          this.audio.playShieldHit();
+          this._charLockHintTimer = CHAR_LOCK_HINT_SEC;
+        } else {
+          this.audio.playStageSelect();
+          this._charLockHintTimer = 0;
+        }
         return;
       }
       // T14 & T15: Click Mode / Codex pills on title screen
@@ -1079,7 +1190,7 @@ export class FrogSlugGame {
           break;
         }
       }
-      if (!clickedCard && this.saveSystem.isStageUnlocked(this.selectedStage, STAGES, this.unlockAll)) {
+      if (!clickedCard && inR(tr.start) && this.saveSystem.isStageUnlocked(this.selectedStage, STAGES, this.unlockAll)) {
         this.startNewGame(this.selectedStage, false);
         return;
       }
@@ -1134,6 +1245,7 @@ export class FrogSlugGame {
 
     for (const enc of this.encounters) {
       if (this.activeLockEncounter) break;
+      if (enc.lockCamX !== null && !enc.isBossZone && this.mechanic?.bridgeState === 'active') continue;
       if (!enc.triggered && this.player.x >= enc.triggerX) {
         enc.triggered = true;
         if (enc.lockCamX !== null) {
@@ -1172,9 +1284,20 @@ export class FrogSlugGame {
 
     if (this.activeLockEncounter && !this.activeLockEncounter.isBossZone) {
       const lockEnc = this.activeLockEncounter;
+      const hasLiveCombatEnemy = this.enemies.some((e) => !e.skit);
+      if (!hasLiveCombatEnemy && this.pendingSpawns.length > 0) {
+        let minDelay = Infinity;
+        for (const sp of this.pendingSpawns) {
+          if (sp.delay < minDelay) minDelay = sp.delay;
+        }
+        if (minDelay > LOCK_EMPTY_SPAWN_LEAD_SEC) {
+          const shift = minDelay - LOCK_EMPTY_SPAWN_LEAD_SEC;
+          for (const sp of this.pendingSpawns) sp.delay -= shift;
+        }
+      }
       // W6-M6 S7: some lock arenas also require specific props (keel charges) to be destroyed
       const propsLeft = !!lockEnc.clearProps?.some((k) => this.props.some((pr) => pr.alive && pr.kind === k));
-      if (!this.enemies.some((e) => !e.skit) && this.pendingSpawns.length === 0 && !propsLeft) { // W6-M4 S4: idle-skit goats never block a lock clear
+      if (!hasLiveCombatEnemy && this.pendingSpawns.length === 0 && !propsLeft) { // W6-M4 S4: idle-skit goats never block a lock clear
         const wasMidBoss = !!this.activeLockEncounter.isMidBossZone;
         this.activeLockEncounter.cleared = true;
         logEvent(this, 'lock_end', this.activeLockEncounter.id);
@@ -1284,7 +1407,10 @@ export class FrogSlugGame {
       return true;
     }
     if (e.windupTimer > 0 || e.enterTimer > 0) return false;
-    if (e.aiTimer <= 0 && inRange) {
+    const isWide = e.type === 'bunker' || e.type === 'turret';
+    const inView = e.x >= this.camX + ENEMY_FIRE_VIEW_PAD &&
+      e.x <= this.camX + VIEW_WIDTH + (isWide ? HEAVY_FIRE_VIEW_PAD : -ENEMY_FIRE_VIEW_PAD);
+    if (e.aiTimer <= 0 && inRange && inView) {
       const heavy = e.type === 'bazooka' || e.type === 'mech' || e.type === 'bunker';
       e.windupTimer = heavy ? 0.38 : 0.30;
       e.windupMax = e.windupTimer;
@@ -1331,6 +1457,8 @@ export class FrogSlugGame {
   _updateFeedbackFx(dt) {
     if (this.hurtPulse > 0) this.hurtPulse = Math.max(0, this.hurtPulse - dt);
     if (this.hudHeartShake > 0) this.hudHeartShake = Math.max(0, this.hudHeartShake - dt);
+    if (this.hudLivesFlash > 0) this.hudLivesFlash = Math.max(0, this.hudLivesFlash - dt);
+    if (this._touchDimHintCd > 0) this._touchDimHintCd = Math.max(0, this._touchDimHintCd - dt);
     if (this.aimLockAnim > 0) this.aimLockAnim = Math.max(0, this.aimLockAnim - dt);
     if (this.hudFx && this.hudFx.length) {
       for (let i = this.hudFx.length - 1; i >= 0; i--) {
@@ -1349,8 +1477,9 @@ export class FrogSlugGame {
 
   _spawnHeartShards(prevHp, newHp) {
     if (!this.hudFx) this.hudFx = [];
-    const per = (this.player.maxHp || 100) / 5;
-    for (let i = 0; i < 5; i++) {
+    const totalHearts = Math.max(1, getPlayerHearts(this, this.player));
+    const per = (this.player.maxHp || 100) / totalHearts;
+    for (let i = 0; i < totalHearts; i++) {
       const lo = i * per;
       const hi = lo + per;
       const before = Math.max(0, Math.min(per, prevHp - lo));
@@ -1568,14 +1697,11 @@ export class FrogSlugGame {
 
     // Periodic Biome Tactical Events (Desert Sandstorm Gusts, Ocean Naval Artillery, Space Meteors!)
     this.stageEventTimer -= dt;
-    if (this.stage.sandWind) {
+    if (this.stage.sandWind && !this.boss.active) {
       if (this.sandWindActive > 0) {
-        this.sandWindActive -= dt;
-        if (!p.inSlug) p.x = Math.max(this.camX + 32, p.x - 68 * dt);
-      } else if (this.stageEventTimer <= 0) {
-        this.stageEventTimer = 11.5;
-        this.sandWindActive = 3.2;
-        this.particles.addPopup(p.x, p.y - 105, '⚠ 沙暴逆风来袭！借高台前进！', '#ffd56b', 1.15);
+        this.sandWindActive = Math.max(0, this.sandWindActive - dt);
+        const windPush = p.y < GROUND_Y - DESERT_HIGH_GROUND_OFFSET ? DESERT_SAND_WIND_HIGH_PUSH : DESERT_SAND_WIND_PUSH;
+        if (!p.inSlug) p.x = Math.max(this.camX + 32, p.x - windPush * dt);
       }
     } else if (this.stage.navalArtillery && !this.boss.active && this.stageEventTimer <= 0) {
       this.stageEventTimer = 7.2;
@@ -1590,7 +1716,8 @@ export class FrogSlugGame {
     for (const h of this.hazards) {
       if (h.kind === 'quicksand') {
         if (!p.inSlug && p.onGround && p.y >= GROUND_Y - 4 && p.x >= h.x && p.x <= h.x + h.w) {
-          p.x -= p.vx * 0.52 * dt; // Slows movement in quicksand — jump over or take upper pyramid route!
+          const sandDrag = hasAbility(this, 'water_master') ? FROG_ABILITIES_CFG.WATER_MASTER_QUICKSAND_DRAG : 0.52;
+          p.x -= p.vx * sandDrag * dt; // Slows movement in quicksand — jump over or take upper pyramid route!
           if (this.nextFxRandom() < 0.2) this.particles.spawnDust(p.x, GROUND_Y, 1, '#e6b85c');
         }
       } else if (h.kind === 'geyser') {
@@ -1643,6 +1770,11 @@ export class FrogSlugGame {
 
   _startBossFight() {
     this.boss.active = true;
+    this.sandWindActive = 0;
+    if (this.mechanic?.id === 'desert') {
+      this.mechanic.sandstormActiveLeft = 0;
+      this.mechanic.sandstormMaskActive = false;
+    }
     logEvent(this, 'boss', this.stage.id);
     this.boss.state = 'enter';
     this.boss.stateTimer = 2.0;
@@ -1653,7 +1785,7 @@ export class FrogSlugGame {
     this.audio.playBossWarning();
     this.audio?.announce('boss');
     this.audio.startBgm(this.stage.bossBgmKey);
-    this.shake = 9;
+    this.shake = Math.max(this.shake, 9);
     triggerBossIntroZoom(this);
   }
 
@@ -1692,14 +1824,24 @@ export class FrogSlugGame {
     // Enter / Exit Vehicle! (Press E to toggle, OR simply walk onto an unoccupied vehicle to auto-board!)
     if (this.slug.ejectCd > 0) this.slug.ejectCd -= dt;
     const nearSlug = !p.form && this.slug.active && !this.slug.ram && Math.abs(p.x - this.slug.x) < 95 && Math.abs(p.y - this.slug.y) < 88;
-    const touchSlug = !p.form && this.slug.active && !this.slug.ram && Math.abs(p.x - this.slug.x) < 46 && Math.abs(p.y - this.slug.y) < 56;
+    const touchSlug = !p.form && this.slug.active && !this.slug.ram && (p.onGround || p.vy >= VEHICLE_AUTOBOARD_RISE_VY) && Math.abs(p.x - this.slug.x) < 46 && Math.abs(p.y - this.slug.y) < 56;
 
-    if (this.input.vehicleRamPressed) tryVehicleRam(this); // W6-M7 S1b: F = abandon-vehicle ram
+    if (this.input.vehicleRamPressed) {
+      if (p.inSlug && this.slug.active) {
+        tryVehicleRam(this); // W6-M7 S1b: F = abandon-vehicle ram
+      } else if (this.input.touchMode && (this._touchDimHintCd || 0) <= 0) {
+        this._touchDimHintCd = 1.2;
+        this.particles.addPopup(p.x, p.y - 84, '驾驶载具可用', '#ffd98a', 1.0);
+      }
+    }
     if (this.input.slugTogglePressed) {
       if (p.inSlug) {
         this._ejectFromSlug(false);
       } else if (nearSlug) {
         this._boardSlug();
+      } else if (this.input.touchMode && (this._touchDimHintCd || 0) <= 0) {
+        this._touchDimHintCd = 1.2;
+        this.particles.addPopup(p.x, p.y - 84, '靠近载具可用', '#ffd98a', 1.0);
       }
     } else if (!p.inSlug && touchSlug && this.slug.ejectCd <= 0) {
       this._boardSlug();
@@ -1711,6 +1853,7 @@ export class FrogSlugGame {
       const { minX, maxX } = this._getPlayerBoundsX();
       p.x = Math.max(minX, Math.min(maxX, p.x));
       this._updateAimVector(0);
+      this._updatePlayerFire(dt);
       return;
     }
     // W6-M8: transformation tick (tadpole takes over movement; frozen only scales it)
@@ -1724,9 +1867,24 @@ export class FrogSlugGame {
     }
 
     const moveDir = (this.input.right ? 1 : 0) - (this.input.left ? 1 : 0);
-    // W4-M3: backpedal-fire — holding fire on a locked target ahead keeps the frog facing it while retreating
-    const strafeLock = this.autoAim && this.input.fireHeld && !this.input.usingMouseAim && this.aimLockTarget
+    // W4-M3: backpedal-fire — holding fire on a locked target ahead keeps the frog facing it while retreating,
+    // but releases immediately if a rear threat enters 240px or reverse direction is held >= 0.35s
+    let strafeLock = this.autoAim && this.input.fireHeld && !this.input.usingMouseAim && this.aimLockTarget
       && Math.sign(this.aimLockTarget.x - p.x) === p.facing && Math.abs(this.aimLockTarget.x - p.x) < 560;
+    if (strafeLock && moveDir === -p.facing) {
+      p._strafeBackSec = (p._strafeBackSec || 0) + dt;
+      const rearThreat = this.enemies.some((e) => {
+        if (e.dead || e.hp <= 0) return false;
+        const dx = (e.x - p.x) * (-p.facing);
+        return dx > 0 && dx <= STRAFE_REAR_THREAT_RANGE;
+      });
+      if (rearThreat || p._strafeBackSec >= STRAFE_BACK_BREAK_SEC) {
+        strafeLock = false;
+        p._strafeBackSec = 0;
+      }
+    } else {
+      p._strafeBackSec = 0;
+    }
     if (moveDir !== 0 && !(strafeLock && moveDir === -p.facing)) p.facing = moveDir;
 
     // Special 8-way FREE FLIGHT mode when piloting Sky/Astro Slug Jet OR Underwater Aqua Slug Sub!
@@ -1760,12 +1918,17 @@ export class FrogSlugGame {
       const bo = updateBeetle(this, dt); // W6-M7 S4: beetle burrow
 
       const baseSpeed = p.inSlug ? (vehicleSpeedOverride(this) ?? vehicleDef(this.slug.vehicleType).speed) : (p.crouching && p.onGround ? 105 : 260);
-      const speed = baseSpeed * (abPre.speedMult || 1) * (p.inMud ? 0.5 : 1) * getFormMoveMult(this);
+      const mudMult = p.inMud ? (hasAbility(this, 'water_master') ? FROG_ABILITIES_CFG.WATER_MASTER_MUD_MULT : 0.5) : 1;
+      const wallKickSpeedMult = (!p.inSlug && (p.wallKickBoostTimer || 0) > 0) ? DOJO_PASSIVE_CFG.TREE_LV2_WALL_SPEED_MULT : 1;
+      const speed = baseSpeed * (abPre.speedMult || 1) * mudMult * wallKickSpeedMult * getFormMoveMult(this);
       if (!(this.abilities && this.abilities.wallKickLock > 0)) {
         // W4-M1: smooth inertia — snappy ground accel (~0.1s to full speed), crisp braking, softer air control
-        const targetVx = vjo.charging ? 0 : (bo.forceDir || moveDir) * speed;
+        const targetVx = vjo.charging ? moveDir * speed * HOP_CHARGE_MOVE_MULT : (bo.forceDir || moveDir) * speed;
         const reversing = moveDir !== 0 && Math.sign(p.vx) === -moveDir;
         let rate = p.onGround ? (moveDir !== 0 ? 2400 : 2800) : 1650;
+        if (!p.onGround && moveDir !== 0 && Math.sign(p.vx) === moveDir && Math.abs(p.vx) > speed) {
+          rate = AIR_MOMENTUM_DRAG;
+        }
         if (reversing) rate += p.onGround ? 2800 : 900;
         const skimGlide = isSkimming(this); // W6-M7 S3: strider glides on the water (slow accel, long coast)
         if (skimGlide) rate = moveDir !== 0 ? 1400 : 600;
@@ -1781,7 +1944,8 @@ export class FrogSlugGame {
 
       // Double-tap S / Down Arrow drops cleanly through one-way platforms!
       if (this.input.downPressed && p.onGround && p.y < GROUND_Y - 4) {
-        if (this.time - p.lastDownTap < 0.28) {
+        const dropWin = this.input.touchMode ? PLATFORM_DROP_TAP_WINDOW_TOUCH : PLATFORM_DROP_TAP_WINDOW;
+        if (this.time - p.lastDownTap < dropWin) {
           p.dropTimer = 0.24;
           p.onGround = false;
           p.y += 4;
@@ -1798,8 +1962,8 @@ export class FrogSlugGame {
         p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
       }
 
-      if (this.input.jumpPressed && !vjo.skipPress && !bo.skipPress && !abPre.wallHandledJump && !formBlocksJump(this)) {
-        if (this.input.downKey && p.onGround && p.y < GROUND_Y - 4) {
+      if (this.input.jumpPressed && !vjo.skipPress && !bo.skipPress && !abPre.wallHandledJump && !abPre.slamHandledJump && !formBlocksJump(this)) {
+        if (this.input.downKey && p.onGround && p.y < GROUND_Y - 4 && !(this.abilities && this.abilities.chargeReady)) {
           p.dropTimer = 0.22;
           p.onGround = false;
           p.y += 4;
@@ -1821,7 +1985,7 @@ export class FrogSlugGame {
         } else {
           p.jumpBuffer = 0.11;
         }
-      } else if (!abPre.wallHandledJump) {
+      } else if (!abPre.wallHandledJump && !abPre.slamHandledJump) {
         p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
       }
 
@@ -1974,7 +2138,8 @@ export class FrogSlugGame {
   _updatePlayerFire(dt) {
     const p = this.player;
     if (p.bombCd > 0) p.bombCd = Math.max(0, p.bombCd - (dt || 1 / 60));
-    const shouldAutoFire =this.autoFire && (this.aimLockTarget !== null || this.enemies.length > 0 || (this.boss.active && !this.boss.dead));
+    const shouldAutoFire = this.autoFire && (this.aimLockTarget !== null || this.enemies.length > 0 || (this.boss.active && !this.boss.dead));
+    this._autoFiring = shouldAutoFire;
     if (this.input.fireHeld || shouldAutoFire) {
       if (p.inSlug) this._fireSlugVulcan();
       else {
@@ -2022,7 +2187,8 @@ export class FrogSlugGame {
     this.slug.occupied = true;
     p.x = this.slug.x;
     p.y = this.slug.y;
-    p.invuln = 0.65;
+    p.invuln = Math.max(p.invuln || 0, VEHICLE_BOARD_MIN_INVULN);
+    if (p.mouth) { p.mouth = null; p._chewT = 0; }
     this.audio.playSlugEnter();
     this.slug.boardedAt = this.time || 0;
     this.particles.addPopup(this.slug.x, this.slug.y - 105, `${this.stage.vehicleName} READY!`, '#9dff6b', 1.2);
@@ -2128,9 +2294,11 @@ export class FrogSlugGame {
     if (destroyed) {
       this.slug.active = false;
       scheduleVehicleSupply(this);
+      p.vx = -p.facing * VEHICLE_DESTROY_KNOCK_VX;
+      this.hitStop = Math.max(this.hitStop, VEHICLE_DESTROY_HITSTOP);
       this.particles.spawnExplosion(this.slug.x, this.slug.y - 45, 1.5);
       this.audio.playExplosion(true);
-      this.shake = 12;
+      this.shake = Math.max(this.shake, 12);
       this.particles.addPopup(this.slug.x, this.slug.y - 95, 'VEHICLE EJECT!', '#ff9640', 1.3);
     } else {
       this.particles.addPopup(this.slug.x, this.slug.y - 95, 'EJECT!', '#8eff75', 1.1);
@@ -2172,12 +2340,17 @@ export class FrogSlugGame {
     if (isBurrowed(this)) return;
     const s = this.slug;
     if (vehicleDef(s.vehicleType).cannon === 'splash') { fireStriderSplash(this); return; }
-    if (s.cannonCd > 0 || s.cannonAmmo <= 0) return;
-    s.cannonCd = 0.42;
+    if (s.cannonCd > 0) return;
+    if (s.cannonAmmo <= 0) {
+      this._playEmptyAmmoCue('炮弹空了');
+      return;
+    }
+    const cdef = vehicleDef(s.vehicleType);
+    const wmCdMult = (cdef.cannon === 'torpedo' && hasAbility(this, 'water_master')) ? FROG_ABILITIES_CFG.WATER_MASTER_VEHICLE_CD_MULT : 1.0;
+    s.cannonCd = 0.42 * wmCdMult;
     s.cannonAmmo -= 1;
     s.fireAnim = 0.22;
     s.bounce = 8;
-    const cdef = vehicleDef(s.vehicleType);
     const cscale = vehicleBodyScale(cdef);
     const muzzleX = s.x + s.facing * 58 * cscale;
     const muzzleY = s.y - 56 * cscale;
@@ -2214,11 +2387,13 @@ export class FrogSlugGame {
       this.audio.playShot('CANNON');
     }
     this.particles.spawnMuzzleFlash(muzzleX, muzzleY, s.facing, 0, 24);
-    this.shake = 7;
+    this.shake = Math.max(this.shake, 7);
   }
 
-  _tryTongueMelee() {
+  _tryTongueMelee(fromHold = false) {
     const p = this.player;
+    if (p.swinging) return false;
+    if (Math.abs(p.aimY) > MELEE_VERTICAL_AIM_CUTOFF) return false;
     const reachX = p.x + p.facing * 50;
     const reachY = p.y - 44;
     let hitSomething = false;
@@ -2232,15 +2407,38 @@ export class FrogSlugGame {
         }
       }
     }
+    const isLightWeapon = p.weapon === 'P' || p.weapon === 'H';
+    let meleeAmbushMult = 1.0;
+    const hitEnemyMelee = (enemy) => {
+      if (meleeAmbushMult === 1.0 && p.camouflaged) meleeAmbushMult = breakCamouflageForAmbush(this);
+      const wasAlive = enemy.hp > 0;
+      applyPoisonToEnemy(this, enemy);
+      addCroakEnergy(this, MELEE_CROAK_GAIN);
+      this._damageEnemy(enemy, 5.0 * meleeAmbushMult, p.facing * 260, true); // Pierces shields!
+      if (wasAlive && enemy.hp <= 0) {
+        this.addScore(MELEE_KILL_BONUS_SCORE, enemy.x, enemy.y - 94, `近战绝杀 +${MELEE_KILL_BONUS_SCORE}`, '#ff9ae8');
+        this.spawnTadpoleCoins(enemy.x, enemy.y - 36, 1, 5);
+      }
+      hitSomething = true;
+    };
     for (const enemy of this.enemies) {
-      if (Math.abs(enemy.x - reachX) < 58 && Math.abs((enemy.y - enemy.h * 0.5) - reachY) < 50) {
-        this._damageEnemy(enemy, 5.0, p.facing * 260, true); // Pierces shields!
-        hitSomething = true;
+      if (fromHold) {
+        const ey = enemy.y - enemy.h * 0.5;
+        const frontalShield = enemy.type === 'shield' && enemy.aiState !== 'stuck' && enemy.facing === -p.facing
+          && Math.abs(enemy.x - reachX) < 58 && Math.abs(ey - reachY) < 50;
+        const dxF = (enemy.x - p.x) * p.facing;
+        const closeLight = isLightWeapon && dxF >= 0 && dxF <= MELEE_HOLD_REACH_X && Math.abs(ey - reachY) < MELEE_HOLD_REACH_Y;
+        if (frontalShield || closeLight) {
+          hitEnemyMelee(enemy);
+        }
+      } else if (Math.abs(enemy.x - reachX) < 58 && Math.abs((enemy.y - enemy.h * 0.5) - reachY) < 50) {
+        hitEnemyMelee(enemy);
       }
     }
-    if (!iso.hideStageProps) {
+    if (!fromHold && !iso.hideStageProps && !HEAVY_BURST_WEAPONS.has(p.weapon)) {
       for (const prop of this.props) {
-        if (prop.alive && Math.abs(prop.x - reachX) < 56 && Math.abs((prop.y - 26) - reachY) < 52) {
+        const dxP = (prop.x - p.x) * p.facing;
+        if (prop.alive && dxP >= -8 && dxP < MELEE_PROP_TAP_REACH_X && Math.abs((prop.y - 26) - reachY) < 52) {
           this._damageProp(prop, 3);
           hitSomething = true;
         }
@@ -2265,7 +2463,7 @@ export class FrogSlugGame {
     const p = this.player;
     if (fireFormWeapon(this)) return;
     if (p.fireCd > 0) return;
-    if (this.input.firePressed && this._tryTongueMelee()) return;
+    if (this._tryTongueMelee(!this.input.firePressed)) return;
 
     const w = p.weapon;
     const dirX = p.aimX;
@@ -2273,8 +2471,14 @@ export class FrogSlugGame {
     const baseHeight = p.crouching ? 30 : 48;
     const muzzleX = p.x + dirX * 42;
     const muzzleY = p.y - baseHeight + dirY * 26;
-    const cdMult = p.overdrive > 0 ? 0.58 : 1.0;
-    const dmgMult = p.overdrive > 0 ? 1.55 : 1.0;
+    p.fireAnim = Math.max(p.fireAnim || 0, 0.14);
+    let cdMult = p.overdrive > 0 ? 0.58 : 1.0;
+    if (p.characterId === 'tree') {
+      if ((p.charPassiveLevel || 0) >= 1 && !p.onGround) cdMult *= DOJO_PASSIVE_CFG.TREE_LV1_AIR_CD_MULT;
+      if ((p.wallKickBoostTimer || 0) > 0) cdMult *= DOJO_PASSIVE_CFG.TREE_LV2_WALL_CD_MULT;
+    }
+    const ambushMult = breakCamouflageForAmbush(this);
+    const dmgMult = (p.overdrive > 0 ? 1.55 : 1.0) * ambushMult;
     const upSpec = getWeaponUpgradeSpec(w, this.save);
     const spdMult = upSpec.speedMult;
     const rngMult = upSpec.rangeMult;
@@ -2286,7 +2490,7 @@ export class FrogSlugGame {
     const instantShot = { hit: false };
     this._instantShot = instantShot;
 
-    if (fireFusionWeapon(this, w, muzzleX, muzzleY, dirX, dirY, cdMult, dmgMult)) {
+    if (fireFusionWeapon(this, w, muzzleX, muzzleY, dirX, dirY, cdMult, dmgMult, slimeShot)) {
       // Handled by T10 fusion system
     } else if (w === 'L') {
       // [L] LASER GUN — Instant Piercing Energy Beam across the screen!
@@ -2346,7 +2550,7 @@ export class FrogSlugGame {
           y: muzzleY,
           vx: Math.cos(ang) * spd,
           vy: Math.sin(ang) * spd,
-          dmg: 2.3 * dmgMult,
+          dmg: FLAME_ENEMY_DMG * dmgMult,
           r: 18,
           life: 0.44 * rngMult,
           pierce: true,
@@ -2401,7 +2605,7 @@ export class FrogSlugGame {
       p.fireCd = 0.42 * cdMult;
       p.ammo -= 1;
       this.audio.playShot('S');
-      this.shake = 8;
+      this.shake = Math.max(this.shake, 8);
       this.particles.spawnMuzzleFlash(muzzleX, muzzleY, dirX, dirY, 34);
       for (let i = 0; i < 16; i++) {
         const ang = Math.atan2(dirY, dirX) + (this.nextFxRandom() - 0.5) * 0.55;
@@ -2448,10 +2652,17 @@ export class FrogSlugGame {
         }
       }
       if (this.boss.active && !this.boss.dead && checkHit(this.boss.x, this.boss.y - 105)) {
-        this._damageBoss(11 * dmgMult, muzzleX + dirX * 70, muzzleY);
+        const sbDist = Math.hypot(this.boss.x - p.x, (this.boss.y - 105) - (p.y - baseHeight));
+        const closeCrit = sbDist < SHOTGUN_BOSS_CLOSE_DIST;
+        const sgBossDmg = SHOTGUN_BOSS_BASE_DMG * dmgMult * (closeCrit ? SHOTGUN_BOSS_CLOSE_MULT : 1.0);
+        this._damageBoss(sgBossDmg, muzzleX + dirX * 70, muzzleY);
+        if (closeCrit) {
+          this.particles.spawnHitSparks(muzzleX + dirX * 70, muzzleY, '#ffe94d', 12);
+          this.particles.addPopup(this.boss.x - 30, this.boss.y - 165, '贴脸暴击!', '#ffe94d', 1.0);
+        }
         hitHeavy = true;
       }
-      if (hitHeavy) this.hitStop = 0.032;
+      if (hitHeavy) this.hitStop = Math.max(this.hitStop, 0.032);
     } else if (w === 'R') {
       // [R] ROCKET LAUNCHER
       p.fireCd = 0.36 * cdMult;
@@ -2512,6 +2723,9 @@ export class FrogSlugGame {
     if (p.weapon !== 'P' && p.ammo <= 0) {
       p.weapon = 'P';
       p.ammo = 0;
+      if (this.audio.playEmptyClick) this.audio.playEmptyClick();
+      else this.audio.playLockTick?.();
+      this.particles.addPopup(p.x, p.y - 84, '弹药耗尽', '#cfd8dc', 0.95);
     }
     applyWeaponJuice(this, w);
   }
@@ -2549,16 +2763,37 @@ export class FrogSlugGame {
     }
   }
 
+  _playEmptyAmmoCue(label) {
+    const now = this.time || 0;
+    if (now - (this._lastEmptyCueAt ?? -9) < EMPTY_AMMO_CUE_COOLDOWN) return;
+    this._lastEmptyCueAt = now;
+    if (this.audio.playEmptyClick) this.audio.playEmptyClick();
+    else this.audio.playLockTick?.();
+    if (label && this.player) {
+      this.particles.addPopup(this.player.x, this.player.y - 84, label, '#cfd8dc', 0.85);
+    }
+  }
+
   _throwGrenade() {
     const p = this.player;
     if (formBlocksGrenade(this)) {
       if (!(p.formNoThrowCd > 0)) { this.particles?.addPopup?.(p.x, p.y - 60, '蝌蚪扔不动！', '#ffd84d', 0.9); p.formNoThrowCd = 1.2; }
       return;
     }
-    if (p.bombs <= 0 || p.bombCd > 0) return;
+    if (p.bombCd > 0) return;
+    if (p.bombs <= 0) {
+      this._playEmptyAmmoCue('手雷空了');
+      return;
+    }
+    if (this.input.usingMouseAim && this.input.mouseX >= 0) {
+      const dx = this.input.mouseX + this.camX - p.x;
+      if (Math.abs(dx) > 10) p.facing = dx >= 0 ? 1 : -1;
+    }
     p.bombs -= 1;
     p.bombCd = 0.3 * fireCdMult(this); // W6-M8 S7: frozen doubles grenade cooldown too
     p.throwAnim = 0.24;
+    const ambushMult = breakCamouflageForAmbush(this);
+    const grenadeMult = (p.grenadeDmgMult || 1.0) * ambushMult;
     this.audio.playGrenadeThrow();
     this.grenades.push({
       kind: 'grenade',
@@ -2568,7 +2803,7 @@ export class FrogSlugGame {
       vy: -430,
       fuse: 1.15,
       bounces: 0,
-      dmg: 12,
+      dmg: 12 * grenadeMult,
       radius: 100,
     });
   }
@@ -2610,8 +2845,10 @@ export class FrogSlugGame {
       this.particles.spawnDust(pow.x, pow.y, 6, '#e6d8b8');
     }
     const quote = pow.quote || pickGrandpaQuote(this);
+    refreshComboTimer(this);
     this.addScore(500, pow.x, pow.y - 78, quote, '#96ff73');
-    this._spawnPickup(pow.drop, pow.x + pow.facing * 22, pow.y - 38);
+    const powDrop = (pow.randomWeapon && getFusionPartnerWeapons(this.player?.weapon).length > 0) ? 'WEAPON' : pow.drop;
+    this._spawnPickup(powDrop, pow.x + pow.facing * 22, pow.y - 38);
     this.spawnTadpoleCoins(pow.x, pow.y - 36, 3, 5);
   }
 
@@ -2722,7 +2959,16 @@ export class FrogSlugGame {
 
   _spawnPickup(kind, x, y) {
     if (kind === 'WEAPON') {
-      kind = pickWeightedWeapon(this.stageDef?.weaponWeights, () => this.nextRandom());
+      const baseWeights = this.stage?.weaponWeights || this.stageDef?.weaponWeights || { H: 1, S: 1, R: 1, L: 1, F: 1, C: 1, G: 1 };
+      const partners = getFusionPartnerWeapons(this.player?.weapon);
+      let weights = baseWeights;
+      if (partners.length > 0) {
+        weights = { ...baseWeights };
+        for (const pw of partners) {
+          if (weights[pw] > 0) weights[pw] = weights[pw] * FUSION_CONSTANTS.PAIR_WEIGHT_MULT;
+        }
+      }
+      kind = pickWeightedWeapon(weights, () => this.nextRandom());
     }
     this.pickups.push({
       kind,
@@ -2744,7 +2990,14 @@ export class FrogSlugGame {
       if (pk.kind === 'grow_bug') pk.life = 1e9; // W6-M8: grow bugs never expire
       pk.life -= dt;
       if (pk.fixed) { // W6-M8: stage-placed pickups hover in place
-        if (Math.abs(pk.x - p.x) < 52 && Math.abs((pk.y - 24) - (p.y - (p.form === 'tadpole' ? 20 : 42))) < 62 && this._collectPickup(pk) !== false) this.pickups.splice(i, 1);
+        if (Math.abs(pk.x - p.x) < 52 && Math.abs((pk.y - 24) - (p.y - (p.form === 'tadpole' ? 20 : 42))) < 62) {
+          if (pk.kind === 'COIN') {
+            collectTadpoleCoin(this, pk);
+            this.pickups.splice(i, 1);
+          } else if (this._collectPickup(pk) !== false) {
+            this.pickups.splice(i, 1);
+          }
+        }
         continue;
       }
       pk.vy += this.gravity * 0.68 * dt;
@@ -2788,8 +3041,9 @@ export class FrogSlugGame {
     if (pk.kind === 'grow_bug') { // W6-M8: only tadpoles can eat it; others pass through
       if (p.form !== 'tadpole') return false;
       exitForm(this, 'grow_bug');
+      addCroakEnergy(this, FORM_CFG.tadpole.growBugCroakGain);
       this.audio.playPickup(true);
-      this.addScore(200, pk.x, pk.y - 45, '长大啦！', '#96ff73');
+      this.addScore(200, pk.x, pk.y - 45, '长大啦！+25呱鸣', '#96ff73');
       return true;
     }
     const weaponTable = {
@@ -2804,9 +3058,38 @@ export class FrogSlugGame {
 
     if (weaponTable[pk.kind]) {
       if (tryWeaponFusion(this, pk.kind, pk.x, pk.y)) return;
+      if (isFusionWeapon(p.weapon)) {
+        const fDef = FUSION_WEAPONS[p.weapon];
+        const maxF = computeFusionAmmo(fDef, this.save);
+        if (fDef.pair.includes(pk.kind)) {
+          p.ammo = Math.min(
+            Math.round(maxF * FUSION_CONSTANTS.RECHARGE_CAP_MULT),
+            p.ammo + Math.round(maxF * FUSION_CONSTANTS.RECHARGE_RATIO)
+          );
+          if (this.juice) this.juice.grinFaceTimer = 0.7;
+          this.audio.playPickup(true);
+          this.particles.spawnHitSparks(pk.x, pk.y - 24, fDef.color, 12);
+          this.addScore(300, pk.x, pk.y - 45, '融合充能!', fDef.color);
+          return;
+        }
+        if (p.ammo > Math.round(maxF * FUSION_CONSTANTS.PROTECT_AMMO_RATIO)) {
+          this.audio.playPickup(false);
+          this.spawnTadpoleCoins(pk.x, pk.y - 24, 2, 5);
+          this.addScore(300, pk.x, pk.y - 45, '融合保留 · +10币', '#ffe55c');
+          return;
+        }
+      }
       const wt = weaponTable[pk.kind];
+      const baseAmmo = Math.round((getUpgradedBaseAmmo(pk.kind, this.save) || wt.ammo) * (p.pickupAmmoMult || 1.0));
+      if (p.weapon === pk.kind && getBuildingLevel(this.save, 'smith') >= 3) {
+        p.ammo = Math.min(baseAmmo * 2, p.ammo + Math.round(baseAmmo * 0.5));
+        if (this.juice) this.juice.grinFaceTimer = 0.7;
+        this.audio.playPickup(true);
+        this.addScore(500, pk.x, pk.y - 45, `${wt.title} 弹药叠加!`, wt.col);
+        return;
+      }
       p.weapon = pk.kind;
-      p.ammo = getUpgradedBaseAmmo(pk.kind, this.save) || wt.ammo;
+      p.ammo = baseAmmo;
       if (this.juice) this.juice.grinFaceTimer = 0.8;
       this.audio.playPickup(true);
       this.audio?.announce('weapon_' + pk.kind);
@@ -3005,7 +3288,14 @@ export class FrogSlugGame {
             r: 14, dmg: 0, life: 4.2, spin: this.nextFxRandom() * 6.28,
           });
           this.audio.playEnemyShot('astro', e.x - p.x);
-        } else if (e.aiTimer <= 0 && dist < 640 && e.windupTimer <= 0 && e.enterTimer <= 0) {
+        } else if (
+          e.aiTimer <= 0 &&
+          dist < 640 &&
+          e.x >= this.camX + ENEMY_FIRE_VIEW_PAD &&
+          e.x <= this.camX + VIEW_WIDTH - ENEMY_FIRE_VIEW_PAD &&
+          e.windupTimer <= 0 &&
+          e.enterTimer <= 0
+        ) {
           e.windupTimer = 0.6;
           e.windupMax = 0.6;
           this.audio.playEnemyTelegraph('astro');
@@ -3116,7 +3406,7 @@ export class FrogSlugGame {
           }
           this.particles.spawnMuzzleFlash(e.x + e.facing * 50, e.y - 52, e.facing, 0, 16);
         }
-        if (e.spawnCd <= 0 && dist < 760 && this.enemies.length < 5) {
+        if (e.spawnCd <= 0 && dist < 760 && e.x <= this.camX + VIEW_WIDTH + BUNKER_REINFORCE_VIEW_PAD && this.enemies.length < 5) {
           e.spawnCd = e.isMidBoss ? 4.2 : 5.2;
           this._spawnEnemy({
             type: e.spawnType || 'rifle',
@@ -3286,8 +3576,16 @@ export class FrogSlugGame {
     }
 
     const dailyDmgMult = this.dailyDamageMult || 1.0;
-    const finalDmg = (enemy.aiState === 'stuck' ? dmg * GOAT_CFG.STUCK_DMG_MULT : dmg) * dailyDmgMult;
+    const slimeMult = enemy.slimeTimer > 0 ? SLIME_VULN_MULT : 1.0;
+    const frozenMult = (enemy.frozenT || 0) > 0 ? FORM_CFG.frozen.frozenVulnMult : 1.0;
+    const poisonVulnMult = (enemy.poisonTimer > 0 && this.player?.characterId === 'red' && (this.player?.charPassiveLevel || 0) >= 1)
+      ? CHAR_POISON_CFG.LV1_VULN_MULT : 1.0;
+    const finalDmg = (enemy.aiState === 'stuck' ? dmg * GOAT_CFG.STUCK_DMG_MULT : dmg) * slimeMult * frozenMult * poisonVulnMult * dailyDmgMult;
     enemy.hp -= finalDmg;
+    if (enemy.isMidBoss) refreshComboTimer(this, SCORING_CFG.BOSS_HOLD_THROTTLE);
+    if (enemy.poisonTimer > 0 && damageKind !== 'poison') {
+      enemy.poisonTimer = Math.min(CHAR_POISON_CFG.DURATION, enemy.poisonTimer + CHAR_POISON_CFG.EXTEND_PER_HIT);
+    }
     const wasSkit = !!enemy.skit; // W6-M4 S4: sneak attack bonus if the goat was still in its idle skit
     if (wasSkit) interruptSkit(this, enemy, enemy.hp <= 0);
     enemy.flash = 0.09;
@@ -3309,8 +3607,17 @@ export class FrogSlugGame {
       if (enemy.towerRef) enemy.towerRef.riderDefeated = true;
       playKillVfx(this, enemy.x, enemy.y - enemy.h * 0.5, enemy);
       registerKill(this);
-      this.audio.playHitImpact(isMetal ? 'metal' : 'flesh', this.scoring?.combo || 0);
+      this.audio.playHitImpact(isMetal ? 'metal' : 'flesh', this.scoring?.combo || 0, true);
       if ((this.scoring?.combo || 0) === 10) this.triggerFanfare('streak', '10 连杀！', '#ffe94d');
+      if (
+        (this.scoring?.combo || 0) > 0 &&
+        (this.scoring.combo % 10 === 0) &&
+        getBuildingLevel(this.save, 'tailor') >= 3 &&
+        getEquippedKillVfx(this.save) !== 'default'
+      ) {
+        this.spawnTadpoleCoins(enemy.x, enemy.y - 44, 3, 5);
+        this.particles.addPopup(enemy.x, enemy.y - 100, '潮流连杀 +15币!', '#ff9ae8', 1.05);
+      }
       if (enemy.isMidBoss) {
         this.spawnTadpoleCoins(enemy.x, enemy.y - 42, 5, 8);
       } else if ((this.scoring?.combo || 0) >= 4) {
@@ -3422,7 +3729,8 @@ export class FrogSlugGame {
         kind: damageKind,
       });
     } else {
-      this.audio.playGoatBleat('hit', this.nextFxRandom());
+      const isMachine = enemy.type === 'mech' || enemy.type === 'bunker' || enemy.type === 'turret' || enemy.type === 'ufo';
+      if (!isMachine) this.audio.playGoatBleat('hit', this.nextFxRandom());
       this.audio.playHitImpact(isMetal || enemy.isMidBoss ? 'metal' : 'flesh', this.scoring?.combo || 0);
       // W4-M1: damped knockback by weight class + cartoon hit squash
       const fixed = enemy.type === 'bunker' || enemy.type === 'turret';
@@ -3487,7 +3795,10 @@ export class FrogSlugGame {
         this.audio.playCrateSmash();
         this.particles.spawnWoodSplinters(prop.x, prop.y - 26);
         this.addScore(100, prop.x, prop.y - 54);
-        if (prop.drop) this._spawnPickup(prop.drop, prop.x, prop.y - 30);
+        if (prop.drop) {
+          const propDrop = (prop.randomWeapon && getFusionPartnerWeapons(this.player?.weapon).length > 0) ? 'WEAPON' : prop.drop;
+          this._spawnPickup(propDrop, prop.x, prop.y - 30);
+        }
         this.spawnTadpoleCoins(prop.x, prop.y - 26, 2, 5);
       } else if (prop.kind === 'barrel') {
         prop.alive = true;
@@ -3517,6 +3828,16 @@ export class FrogSlugGame {
           this._spawnPickup(dk, prop.x + 36 + idx * 34, prop.y - 28);
         });
         this.spawnTadpoleCoins(prop.x, prop.y - 48, 4, 10);
+      } else if (prop.kind === 'baby_cage') {
+        this.audio.playCrateSmash();
+        this.particles.spawnWoodSplinters(prop.x, prop.y - 26);
+        this.addScore(300, prop.x, prop.y - 60, '救出小蛙 +300', '#9ef5a8');
+        this.spawnTadpoleCoins(prop.x, prop.y - 26, 3, 10);
+      } else if (prop.kind === 'bubble_rock') {
+        this.audio.playSplash(false);
+        this.particles.spawnBubble(prop.x, prop.y - 24, 12);
+        this.addScore(150, prop.x, prop.y - 54, '气泡晶石 +150', '#8ef0ff');
+        this.spawnTadpoleCoins(prop.x, prop.y - 24, 2, 5);
       }
     }
   }
@@ -3561,8 +3882,6 @@ export class FrogSlugGame {
   // ==================== 8 UNIQUE MULTI-PHASE BIOME BOSSES (DELEGATED TO bossController.js) ====================
 
   _damageBoss(dmg, hx, hy, opts = null) {
-    if (this._instantShot) this._instantShot.hit = true;
-    if (this.boss && this.boss.active && !this.boss.dead) this.audio.playHitImpact('metal', 0);
     damageBoss(this, dmg, hx, hy, opts);
   }
 
@@ -3634,7 +3953,7 @@ export class FrogSlugGame {
       if (b.kind === 'GR_MAIN') {
         if (this.nextFxRandom() < chance60(0.65, dt)) this.particles.spawnSmoke(b.x, b.y, false, 7);
         b.splitTimer -= dt;
-        if (b.splitTimer <= 0) {
+        if (b.splitTimer <= 1e-6) {
           splitHiveRocket(this, b);
           this.playerBullets.splice(i, 1);
           continue;
@@ -3691,14 +4010,19 @@ export class FrogSlugGame {
       if (!hit && !iso.hideStageProps) {
         for (const prop of this.props) {
           if (prop.alive && Math.abs(b.x - prop.x) < prop.w * 0.55 && Math.abs(b.y - (prop.y - prop.h * 0.5)) < prop.h * 0.55) {
-            if (b.explosive) this._detonateExplosion(b.x, b.y, 105, b.dmg, true);
-            else { this._damageProp(prop, b.dmg); this._spawnBulletImpactRing(b); }
+            if (b.explosive) {
+              if (b.kind === 'GR_MAIN') splitHiveRocket(this, b);
+              this._detonateExplosion(b.x, b.y, 105, b.dmg, true);
+            } else { this._damageProp(prop, b.dmg); this._spawnBulletImpactRing(b); }
             if (!b.pierce) hit = true;
             break;
           }
         }
         if (!hit && checkEnvScreenBulletHit(this, b)) {
-          if (b.explosive) this._detonateExplosion(b.x, b.y, 90, b.dmg, false);
+          if (b.explosive) {
+            if (b.kind === 'GR_MAIN') splitHiveRocket(this, b);
+            this._detonateExplosion(b.x, b.y, 90, b.dmg, false);
+          }
           if (!b.pierce) hit = true;
         }
       }
@@ -3707,6 +4031,18 @@ export class FrogSlugGame {
         for (let ei = this.enemies.length - 1; ei >= 0; ei--) {
           const e = this.enemies[ei];
           if (Math.abs(b.x - e.x) < e.w * 0.58 + b.r * 0.5 && Math.abs(b.y - (e.y - e.h * 0.5)) < e.h * 0.58 + b.r * 0.5) {
+            if (b.pierce) {
+              if (b.kind === 'F' || b.kind === 'FS') {
+                if (!b._hitCdMap) b._hitCdMap = new WeakMap();
+                const lastAt = b._hitCdMap.get(e);
+                if (lastAt !== undefined && (this.time - lastAt) < FLAME_PIERCE_HIT_CD) continue;
+                b._hitCdMap.set(e, this.time);
+              } else {
+                if (!b._hitSet) b._hitSet = new WeakSet();
+                if (b._hitSet.has(e)) continue;
+                b._hitSet.add(e);
+              }
+            }
             if (b.explosive) {
               if (b.kind === 'GR_MAIN') splitHiveRocket(this, b);
               this._detonateExplosion(b.x, b.y, b.splashRadius || 105, b.dmg, true);
@@ -3734,7 +4070,7 @@ export class FrogSlugGame {
       }
 
       if (!hit && this.boss.active && !this.boss.dead) {
-        if (bossHitTest(this, b.x, b.y).hit) {
+        if (bossHitTest(this, b.x, b.y, b).hit) {
           accOnHit();
           if (b.explosive) {
             if (b.kind === 'GR_MAIN') splitHiveRocket(this, b, true);
@@ -3743,11 +4079,12 @@ export class FrogSlugGame {
             let bossDmg = b.reflectedFromDmg > 0
               ? Math.min(24, Math.max(14, Math.round(b.reflectedFromDmg * 1.25)))
               : b.dmg;
-            // Rebalance multi-pellet / high-rate flames & hive mini-missiles vs Boss so full blasts stay thrilling without instant melt
+            // Rebalance multi-pellet / high-rate flames, homing swarm & hive mini-missiles vs Boss
             if (!(b.reflectedFromDmg > 0)) {
-              if (b.kind === 'FS') bossDmg *= 0.52;
-              else if (b.kind === 'F') bossDmg *= 0.6;
-              else if (b.kind === 'GR_MINI') bossDmg *= 0.5;
+              if (b.kind === 'FS') bossDmg *= BOSS_DMG_MULT_FS;
+              else if (b.kind === 'F') bossDmg *= BOSS_DMG_MULT_F;
+              else if (b.kind === 'GR_MINI') bossDmg *= BOSS_DMG_MULT_GR_MINI;
+              else if (b.kind === 'G') bossDmg *= BOSS_DMG_MULT_G;
             }
             this._damageBoss(bossDmg, b.x, b.y);
             if (b.reflectedFromDmg > 0) {
@@ -3761,7 +4098,17 @@ export class FrogSlugGame {
                 markSpecialChallenge(this, '专属奖章：弹幕反制！');
               }
             }
-            if (b.kind === 'C') this.particles.spawnLightningBolt(b.x - 40, b.y, this.boss.x, this.boss.y - 120, '#72f4ff', 0.2);
+            if (b.kind === 'C') {
+              this.particles.spawnLightningBolt(b.x - 40, b.y, this.boss.x, this.boss.y - 120, '#72f4ff', 0.2);
+              const hasChainTarget = this.enemies.some(
+                (e) => e.hp > 0 && Math.hypot(e.x - this.boss.x, (e.y - e.h * 0.5) - (this.boss.y - 110)) <= TESLA_BOSS_CHAIN_CHECK_R
+              );
+              if (!hasChainTarget && !this.boss.dead) {
+                this.particles.spawnLightningBolt(this.boss.x - 52, this.boss.y - 84, this.boss.x + 36, this.boss.y - 152, '#ffe94d', 0.24);
+                this.particles.spawnHitSparks(this.boss.x, this.boss.y - 115, '#ffe94d', 8);
+                this._damageBoss(bossDmg * TESLA_SOLO_BOSS_BONUS, this.boss.x, this.boss.y - 115);
+              }
+            }
             if (b.shockDuration) applyRailShock(this.boss, b.shockDuration);
           }
           hit = true;
@@ -3922,7 +4269,7 @@ export class FrogSlugGame {
             }
           }
         }
-        this.hitStop = 0.025;
+        this.hitStop = Math.max(this.hitStop, 0.025);
         this.grenades.splice(i, 1);
       }
     }
@@ -4103,16 +4450,19 @@ export class FrogSlugGame {
     const fr = applyFormDamage(this, dmg);
     if (fr.handled) return;
     dmg = fr.dmg;
-    registerPlayerDamage(this, dmg);
 
     if (p.inSlug && this.slug.active) {
       const chip = vehicleHurtChip(this, dmg, !!opts.heavy);
       if (chip <= 0) return;
       this.slug.hp -= chip;
       this.slug.flash = 0.14;
+      this.slug.bounce = opts.heavy ? 10 : 6;
       p.invuln = 0.8;
-      this.shake = 7;
-      this.audio.playFrogHurt();
+      this.shake = Math.max(this.shake, 7);
+      this.audio.playHitImpact('metal', 0);
+      if (opts.heavy) this.audio.playShieldHit();
+      this.particles.spawnHitSparks(p.x, p.y - 50, '#ffd86b', 10);
+      tryMicroHitstop(this, VEHICLE_HIT_MICRO_HITSTOP);
       if (this.slug.hp <= 0) { this.slug.hp = 0; this._ejectFromSlug(true); }
       return;
     }
@@ -4121,7 +4471,7 @@ export class FrogSlugGame {
     if (p.shield > 0) {
       p.shield -= dmg;
       p.invuln = 0.8;
-      this.shake = 5;
+      this.shake = Math.max(this.shake, 5);
       if (p.shield <= 0) {
         p.shield = 0;
         this.audio.playShieldBreak();
@@ -4134,6 +4484,8 @@ export class FrogSlugGame {
       return;
     }
 
+    // D1: Only frog body HP loss clears combo and counts toward damageTaken
+    registerPlayerDamage(this, dmg);
     const prevHp = p.hp;
     if (dmg < 999 && getHpTierId(this) !== 'casual') dmg = Math.ceil(heartUnit(this, p) - 1e-6);
     p.hp -= dmg;
@@ -4141,7 +4493,7 @@ export class FrogSlugGame {
     p.flash = 0.2;
     p.hurtAnim = 0.35;
     if (this.juice) this.juice.hurtFaceTimer = 0.4;
-    this.shake = 8;
+    this.shake = Math.max(this.shake, 8);
     // W4-M3.2: dramatic hurt — recoil hop backwards, freeze-frame, red edge pulse, heart HUD shatter
     if (!p.swinging) {
       p.vx = -p.facing * 180;
@@ -4164,9 +4516,12 @@ export class FrogSlugGame {
         p.ammo = 0;
         p.invuln = 2.4;
         p.vy = -340;
-        this.particles.addPopup(p.x, p.y - 88, 'REINFORCEMENT READY!', '#85ff70', 1.2);
+        this.hudLivesFlash = LIVES_FLASH_SEC;
+        this.particles.addPopup(p.x, p.y - 88, `剩余生命 ×${p.lives}！`, '#85ff70', 1.2);
       } else {
         p.hp = 0;
+        p.deathAnim = 0;
+        this.saveSystem?.flush?.();
         this.state = this.mode?.type === 'arcade' ? 'arcade_continue' : 'gameover';
         if (this.state === 'arcade_continue') { this.arcadeContinue = { timer: 10, elapsed: 0 }; this.banner = null; }
         this.audio.stopBgm();

@@ -20,18 +20,21 @@ export const FORM_CFG = Object.freeze({
     maxSec: 8,
     burstRadius: 220,
     burstFreezeSec: 2.5,
-    burstMidBossDmg: 3,
+    burstNonLethalDmg: 2,          // 破冰震爆对普通小怪造成的非致死碎冰伤(留至少 1 HP，保 verify_W6_forms)
+    frozenVulnMult: 2.0,           // 被冻结敌人受到的碎冰易伤倍率
+    burstMidBossDmg: 15,           // 破冰震爆对中 Boss 伤害（原 3）
     hitInvuln: 0.8,
   }),
   tadpole: Object.freeze({
     maxSec: 30,
     landSpeed: 150,
-    swimSpeed: 210,
+    swimSpeed: 310,                // 蝌蚪水中移速（原 210）
     hopVy: -430,
     hopCd: 0.32,
-    bubbleCd: 0.28,
+    bubbleCd: 0.22,                // 蝌蚪泡泡射速 CD（原 0.28）
     bubbleSpeed: 520,
-    bubbleDmg: 1,
+    bubbleDmg: 2,                  // 蝌蚪泡泡伤害（原 1）
+    growBugCroakGain: 25,          // 吃成长虫变回成蛙回复的呱鸣能量
     poolSec: 0.3,
   }),
   balloon: Object.freeze({
@@ -304,7 +307,7 @@ export function initFormSources(game) {
   }
 }
 
-// Tadpole bubble shot. Returns true when the form handled firing.
+// Tadpole bubble shot (3-way fan in water!). Returns true when the form handled firing.
 export function fireFormWeapon(game) {
   const p = game.player;
   if (p.form !== 'tadpole') return false;
@@ -313,12 +316,16 @@ export function fireFormWeapon(game) {
   const dirX = p.facing || 1;
   p.fireCd = C.bubbleCd;
   p.formData.shootT = 0.12;
-  game.playerBullets.push({
-    kind: 'BUBBLE', x: p.x + dirX * 22, y: p.y - 16, vx: dirX * C.bubbleSpeed, vy: -20,
-    dmg: C.bubbleDmg * (p.overdrive > 0 ? 1.5 : 1), r: 9, life: 0.9,
-  });
+  const dmg = C.bubbleDmg * (p.overdrive > 0 ? 1.5 : 1);
+  const vys = isInWater(game, p) ? [-95, -15, 65] : [-20];
+  for (const vy of vys) {
+    game.playerBullets.push({
+      kind: 'BUBBLE', x: p.x + dirX * 22, y: p.y - 16, vx: dirX * C.bubbleSpeed, vy,
+      dmg, r: 9, life: 0.9,
+    });
+  }
   game.audio?.playShot?.('H');
-  game.particles?.spawnBubble?.(p.x + dirX * 22, p.y - 16, 2);
+  game.particles?.spawnBubble?.(p.x + dirX * 22, p.y - 16, vys.length > 1 ? 4 : 2);
   return true;
 }
 
@@ -343,7 +350,6 @@ export function applyFormDamage(game, dmg) {
     return { handled: true };
   }
   if (p.form !== 'frozen' || dmg >= 999) return { dmg };
-  if (getHpTierId(game) === 'casual') return { dmg: dmg * 0.5 };
   const d = p.formData;
   d.hitsAbsorbed += 1;
   if (d.hitsAbsorbed % 2 === 1) { // every other hit is absorbed by the ice (only cracks it)
@@ -352,16 +358,25 @@ export function applyFormDamage(game, dmg) {
     game.shake = Math.max(game.shake || 0, 4);
     return { handled: true };
   }
-  return { dmg };
+  return { dmg: getHpTierId(game) === 'casual' ? dmg * 0.5 : dmg };
 }
 
 export function freezeBurst(game, x, y) {
   const C = FORM_CFG.frozen;
   let n = 0;
-  for (const e of game.enemies || []) {
+  for (const e of (game.enemies || []).slice()) {
     if (Math.hypot(e.x - x, (e.y - 40) - y) > C.burstRadius) continue;
     if (e.isBoss) continue;
-    if (e.isMidBoss) { e.hp -= C.burstMidBossDmg; n++; continue; }
+    if (e.isMidBoss) {
+      game._damageEnemy?.(e, C.burstMidBossDmg, 0, true, 'ice');
+      n++;
+      continue;
+    }
+    const chip = Math.min(Math.max(0, e.hp - 1), C.burstNonLethalDmg);
+    if (chip > 0) {
+      e.hp -= chip;
+      e.flash = 0.12;
+    }
     e.frozenT = C.burstFreezeSec;
     n++;
   }

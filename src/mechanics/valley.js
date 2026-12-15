@@ -10,6 +10,8 @@ import {
 import { renderStampedeWarningVfx, renderPanoramicBackdrop } from '../render/vfxRenderer.js';
 
 export const VALLEY_MECH_CFG = {
+  STAMPEDE_FIRST_MIN_SEC: 22, // 首轮羊群踩踏最短等待(秒，落在首个高台+机甲区域)
+  STAMPEDE_FIRST_MAX_SEC: 28, // 首轮羊群踩踏最长等待(秒)
   STAMPEDE_MIN_INTERVAL: 40,
   STAMPEDE_MAX_INTERVAL: 60,
   STAMPEDE_WARN_SEC: 3.0,
@@ -17,7 +19,8 @@ export const VALLEY_MECH_CFG = {
   STAMPEDE_DAMAGE: 20,
   STAMPEDE_SAFE_Y: 380,
   STAMPEDE_SPEED: 540,
-  BRIDGE_DURATION: 15.0,
+  BRIDGE_DURATION: 11.5, // 断桥低重力空战时长(秒，与 5450..6080 区间匹配)
+  BRIDGE_AIR_SPAWN_CD: 1.8, // 断桥低重力空战空中敌兵刷新间隔(秒)
   BRIDGE_GRAVITY_MULT: 0.5,
   UPDRAFT_BOUNCE_VY: -640, // at 0.5x gravity (760) rises ~270px, reaches the floating slabs
 };
@@ -44,12 +47,13 @@ function nextInterval(game) {
 
 const valleyMechanic = {
   onInit(game) {
-    const seg = game.stage.segment || { type: 'bridge_fall', fromX: 5450, toX: 6500 };
+    const seg = game.stage.segment || { type: 'bridge_fall', fromX: 5450, toX: 6080 };
     const m = {
       id: 'valley',
       // Stampede state
       stampedeState: 'idle', // 'idle' | 'warning' | 'active'
-      stampedeTimer: nextInterval(game),
+      stampedeTimer: VALLEY_MECH_CFG.STAMPEDE_FIRST_MIN_SEC +
+        game.nextRandom() * (VALLEY_MECH_CFG.STAMPEDE_FIRST_MAX_SEC - VALLEY_MECH_CFG.STAMPEDE_FIRST_MIN_SEC),
       stampedeWarnTimer: 0,
       stampedeActiveTimer: 0,
       stampedeHitCd: 0,
@@ -59,7 +63,7 @@ const valleyMechanic = {
       bridgeState: 'ready', // 'ready' | 'active' | 'done'
       bridgeTimer: 0,
       bridgeFromX: seg.fromX || 5450,
-      bridgeToX: seg.toX || 6500,
+      bridgeToX: seg.toX || 6080,
       bridgePlatforms: [],
       // W6-M6 S4: route B minecart dash (created on route fork). Mirrors cave naming: cartState 'ready'|'active'|'done'.
       // The cart is not a slug vehicle (never sets player.inSlug), so the 'no_vehicle' medal is unaffected by route B.
@@ -193,15 +197,14 @@ const valleyMechanic = {
       game.setMechanicGravityMult(VALLEY_MECH_CFG.BRIDGE_GRAVITY_MULT);
       game.shake = Math.max(game.shake, 14);
       game.audio.playExplosion(true);
-      game.showBanner('石桥崩塌!', '低重力空中射击15秒!', '#ffd84d', 2.4, 'warn');
+      game.showBanner('石桥崩塌!', '低重力空中激战！', '#ffd84d', 2.4, 'warn');
 
       // Spawn floating broken bridge stone slabs so player leaps across drifting stonework (no ground legs!)
       m.bridgePlatforms = [
-        { x: m.bridgeFromX + 40, y: 375, w: 170, style: 'stone_float' },
-        { x: m.bridgeFromX + 290, y: 315, w: 165, style: 'stone_float' },
-        { x: m.bridgeFromX + 540, y: 365, w: 175, style: 'stone_float' },
-        { x: m.bridgeFromX + 790, y: 310, w: 170, style: 'stone_float' },
-        { x: m.bridgeFromX + 1040, y: 370, w: 185, style: 'stone_float' },
+        { x: 5490, y: 375, w: 155, style: 'stone_float' },
+        { x: 5665, y: 315, w: 155, style: 'stone_float' },
+        { x: 5840, y: 365, w: 155, style: 'stone_float' },
+        { x: 6010, y: 315, w: 155, style: 'stone_float' },
       ];
 
       // Spawn floating debris chunks
@@ -240,9 +243,10 @@ const valleyMechanic = {
       // Spawn aerial targets while falling
       m.bridgeAirSpawnCd -= dt;
       if (m.bridgeAirSpawnCd <= 0 && game.enemies.length < 6) {
-        m.bridgeAirSpawnCd = 2.8;
+        m.bridgeAirSpawnCd = VALLEY_MECH_CFG.BRIDGE_AIR_SPAWN_CD;
+        const airType = game.nextRandom() < 0.6 ? 'jet' : 'ufo';
         game._spawnEnemy({
-          type: 'jet',
+          type: airType,
           x: game.camX + VIEW_WIDTH + 40,
           y: 160 + game.nextRandom() * 170,
         });
@@ -268,7 +272,7 @@ const valleyMechanic = {
         game.audio.playJump(false);
       }
 
-      if (m.bridgeTimer <= 0 || p.x > m.bridgeToX + 260) {
+      if (m.bridgeTimer <= 0 || p.x >= m.bridgeToX) {
         m.bridgeState = 'done';
         m.debris = [];
         m.bridgePlatforms = [];

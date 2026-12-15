@@ -4,9 +4,21 @@ import { introFill } from './bosses/bossIntro.js';
 import { fontPx, isTouchFont } from './render/fontScale.js';
 import { STAGES, WORLD_WIDTH, VIEW_WIDTH, VIEW_HEIGHT } from './level.js';
 import { getSelectedCharacter, resolveCharacterSpriteKey } from './systems/characters.js';
-import { getHpTier } from './systems/hpTier.js';
+import { getHpTier, getPlayerHearts } from './systems/hpTier.js';
+import { SCORING_CFG } from './systems/scoring.js';
 import { vehicleDef, vehicleShortName, VEHICLE_CELL_HP } from './systems/vehicles.js';
 import { isHardModeUnlocked, getSelectedDifficulty, isHardModeActive } from './systems/difficulty.js';
+import { hasAbility } from './systems/frogAbilities.js';
+import { BASE_WEAPON_AMMO, FUSION_WEAPONS, isFusionWeapon, getUpgradedBaseAmmo, computeFusionAmmo } from './systems/fusion.js';
+
+// Polish E2/E3/E5/E8 可调常量
+const VEHICLE_HUD_TOUCH_EXTRA_W = 46; // 触屏载具栏横向增量(px)，避免主炮字样撞上冲撞键帽
+const BANNER_MIN_X_DESKTOP = 318;     // 非主横幅桌面左界(避开 statsPanel x<=312)
+const BANNER_MIN_X_TOUCH = 370;       // 非主横幅触屏左界(避开 statsPanel x<=364)
+const BANNER_MAX_X = 826;             // 非主横幅右界(避开 goArrow x=831)
+const LOW_AMMO_RATIO = 0.2;           // 特种枪低弹预警阈值(剩余<=max(5, ceil(base*0.2)))
+const LOW_AMMO_BLINK_HZ = 6;          // 特种枪低弹红闪频率(Hz)
+const LIVES_FLASH_SEC = 0.6;          // 掉命后 LIVES 文字放大闪红时长(s)
 
 export const WEAPON_LABELS = {
   P: { name: 'PISTOL', cn: '青蛙步枪', color: '#e6edf5' },
@@ -36,6 +48,7 @@ export function getTitleRects(touch = false) {
       daily: { x: 230, y: 152, w: 120, h: 32 }, boss: { x: 358, y: 152, w: 126, h: 32 },
       endless: { x: 492, y: 152, w: 126, h: 32 }, codex: { x: 626, y: 152, w: 120, h: 32 },
       diff: getDifficultyPillRect(false),
+      start: { x: 275, y: 404, w: 410, h: 46 },
       arcade: { x: 78, y: 408, w: 178, h: 38 }, intro: { x: 704, y: 408, w: 178, h: 38 },
     };
   }
@@ -44,6 +57,7 @@ export function getTitleRects(touch = false) {
     daily: { x: 230, y: 130, w: 120, h: 56 }, boss: { x: 358, y: 130, w: 126, h: 56 },
     endless: { x: 492, y: 130, w: 126, h: 56 }, codex: { x: 626, y: 130, w: 120, h: 56 },
     diff: getDifficultyPillRect(true),
+    start: { x: 275, y: 408, w: 410, h: 56 },
     arcade: { x: 78, y: 408, w: 178, h: 56 }, intro: { x: 704, y: 408, w: 178, h: 56 },
   };
 }
@@ -75,7 +89,7 @@ export function getStageCardRects(touch = false) {
 
 // 载具提示里的键盘说法 -> 触屏说法（桌面原文不变）
 function touchVehicleHint(h) {
-  return h.replace('按住↓', '摇杆下拉 ').replace('双击↓', '摇杆连点下 ').replace('双击→', '摇杆连点右 ')
+  return h.replace('按住↓', '摇杆下拉 ').replace('双击↓', '点【舌】').replace('双击→', '点【舌】')
     .replace(/^L /, '点【手雷】').replace('长按跳', '长按【跳】');
 }
 
@@ -183,6 +197,22 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
   const ch = getSelectedCharacter(game);
   const cap = (r, icon, label, key, col, iconKey = null) => capsule(r.x, r.y, r.w, r.h, icon, label, key, col, iconKey);
   cap(T.char, '☺', `主角 ${ch.short}`, 'Tab', ch.accent || '#7dff6b', 'art3_ui_char');
+  if (game && game._charLockHintTimer > 0) {
+    const hy = touch ? 192 : 191;
+    const hw = 368;
+    const hh = 24;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, game._charLockHintTimer * 2.5);
+    ctx.fillStyle = 'rgba(12, 18, 28, 0.92)';
+    ctx.strokeStyle = '#ffd84d';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(T.char.x, hy, hw, hh, 6);
+    ctx.fill();
+    ctx.stroke();
+    drawOutlinedText(ctx, '当前仅解锁经典绿蛙 · 通关1关解锁箭毒蛙 / 救6蛙解锁大牛蛙', T.char.x + 10, touch ? 208 : 207, '700 11px "Microsoft YaHei", Consolas, sans-serif', '#ffe999', '#000', 3, 'left');
+    ctx.restore();
+  }
   cap(T.village, '⌂', '蛙村基地', 'V', '#9fd77a', 'art3_ui_village');
   cap(T.daily, '☀', '每日', 'F1', '#7fc9d4', 'art3_ui_daily');
   cap(T.boss, '☠', 'BOSS连战', 'F2', '#d49a6a', 'art3_ui_boss');
@@ -295,21 +325,21 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
   // Selected mission brief (compact, dim)
   drawOutlinedText(ctx, `${stage.name} — ${stage.subtitle}`, VIEW_WIDTH / 2, touch ? 392 : 384, '700 13px "Microsoft YaHei", Consolas, sans-serif', 'rgba(170, 240, 160, 0.85)', '#000', 3, 'center');
 
-  // W4-M5.4: left breathing hero portrait + sparks
+  // W4-M5.4 / E4: left breathing hero portrait + sparks (tucked into bottom-left corner clear of T.arcade)
   {
     const key = game ? resolveCharacterSpriteKey(game, 'frogIdle') : 'frogIdle';
     const img = assets.images[key] || assets.images.frogIdle;
     const breathe = Math.sin(time * 2.4);
-    const px = 132;
-    const footY = 532;
+    const px = 42;
+    const footY = 534;
     ctx.save();
-    const halo = ctx.createRadialGradient(px, footY - 62, 6, px, footY - 62, 92);
+    const halo = ctx.createRadialGradient(px, footY - 44, 4, px, footY - 44, 62);
     halo.addColorStop(0, 'rgba(255, 190, 70, 0.30)');
     halo.addColorStop(1, 'rgba(255, 190, 70, 0)');
     ctx.fillStyle = halo;
-    ctx.fillRect(px - 100, footY - 160, 200, 160);
+    ctx.fillRect(px - 66, footY - 110, 132, 110);
     if (img) {
-      const h = 128;
+      const h = 88;
       const w = (img.width / img.height) * h;
       ctx.translate(px, footY);
       ctx.scale(1 - breathe * 0.015, 1 + breathe * 0.03);
@@ -320,8 +350,8 @@ export function renderTitleScreen(ctx, assets, time, highScore, selectedStage = 
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < 7; i++) {
       const cyc = (time * (0.45 + (i % 3) * 0.12) + i * 0.173) % 1;
-      const sxp = px - 70 + ((i * 53) % 140) + Math.sin(time * 2 + i) * 6;
-      const syp = footY - 10 - cyc * 130;
+      const sxp = px - 36 + ((i * 29) % 72) + Math.sin(time * 2 + i) * 4;
+      const syp = footY - 8 - cyc * 92;
       ctx.globalAlpha = (1 - cyc) * 0.9;
       ctx.fillStyle = i % 2 ? '#ffd84d' : '#ff9a3c';
       const sz = 2 + (i % 3);
@@ -397,7 +427,7 @@ function heartPath(ctx, cx, cy, r) {
 
 function drawHeartRow(ctx, game, player) {
   const tier = getHpTier(game);
-  const n = tier.hearts;
+  const n = getPlayerHearts(game, player);
   const per = (player.maxHp || 100) / n;
   const t = game.time || 0;
   const shake = game.hudHeartShake || 0;
@@ -558,7 +588,18 @@ export function renderHud(ctx, game) {
 
   // Score & Lives
   drawOutlinedText(ctx, `1UP ${String(score).padStart(7, '0')}`, 78, 30, `900 ${fontPx(15, 16)}px Consolas, monospace`, '#fff275', '#000', 4);
-  drawOutlinedText(ctx, `LIVES x${player.lives}`, 304 + TW, 30, `900 ${fontPx(13, 16)}px Consolas, monospace`, '#85ff6e', '#000', 4, 'right');
+  if ((game.hudLivesFlash || 0) > 0) {
+    const k = Math.min(1, game.hudLivesFlash / LIVES_FLASH_SEC);
+    const sc = 1 + 0.25 * k;
+    const redBlink = Math.floor((game.time || 0) * 14) % 2 === 0;
+    ctx.save();
+    ctx.translate(304 + TW, 30);
+    ctx.scale(sc, sc);
+    drawOutlinedText(ctx, `LIVES x${player.lives}`, 0, 0, `900 ${fontPx(13, 16)}px Consolas, monospace`, redBlink ? '#ff4d4d' : '#ffe57a', '#000', 4, 'right');
+    ctx.restore();
+  } else {
+    drawOutlinedText(ctx, `LIVES x${player.lives}`, 304 + TW, 30, `900 ${fontPx(13, 16)}px Consolas, monospace`, '#85ff6e', '#000', 4, 'right');
+  }
 
   // W4-M3.2: 5 arcade frog hearts (20 HP each, partial fill) — shake & shatter on damage
   drawHeartRow(ctx, game, player);
@@ -598,7 +639,7 @@ export function renderHud(ctx, game) {
     }
   }
 
-  // Weapon & Ammo + Bombs
+  // Weapon & Ammo + Bombs (E8: 6Hz low-ammo red flash + 18x18 framed grenade badge)
   const wInfo = WEAPON_LABELS[player.weapon] || WEAPON_LABELS.P;
   const ammoText = player.weapon === 'P' ? '∞' : String(player.ammo);
   const fIcon = wInfo.iconKey && imgs?.[wInfo.iconKey];
@@ -607,7 +648,25 @@ export function renderHud(ctx, game) {
   const wText = (fIcon ? `${wInfo.cn} ${ammoText}` : `ARMS:${wInfo.cn} ${ammoText}`);
   const wX = fIcon ? 99 : 78;
   if (fIcon) ctx.drawImage(fIcon, 76, 60, 20, 20);
-  drawOutlinedText(ctx, wText, wX, 76, wFont, wInfo.color, '#000', 3);
+  let lowAmmo = false;
+  if (player.weapon !== 'P') {
+    const baseMax = isFusionWeapon(player.weapon)
+      ? computeFusionAmmo(FUSION_WEAPONS[player.weapon], game.save)
+      : (BASE_WEAPON_AMMO[player.weapon] ? getUpgradedBaseAmmo(player.weapon, game.save) : 30);
+    lowAmmo = (player.ammo || 0) <= Math.max(5, Math.ceil(baseMax * LOW_AMMO_RATIO));
+  }
+  const lowBlink = lowAmmo && Math.floor((game.time || 0) * LOW_AMMO_BLINK_HZ) % 2 === 0;
+  if (lowAmmo) {
+    const wPrefix = fIcon ? wInfo.cn : `ARMS:${wInfo.cn}`;
+    ctx.save();
+    ctx.font = wFont;
+    const pw = ctx.measureText(wPrefix).width;
+    ctx.restore();
+    drawOutlinedText(ctx, wPrefix, wX, 76, wFont, wInfo.color, '#000', 3);
+    drawOutlinedText(ctx, ammoText, wX + pw + 4, 76, wFont, lowBlink ? '#ff3b3b' : '#ffe57a', '#000', 3);
+  } else {
+    drawOutlinedText(ctx, wText, wX, 76, wFont, wInfo.color, '#000', 3);
+  }
   if (slimeN > 0) {
     ctx.save();
     ctx.font = wFont;
@@ -622,8 +681,17 @@ export function renderHud(ctx, game) {
     ctx.save();
     ctx.font = `900 ${fontPx(12, 16)}px Consolas, monospace`;
     const bw = ctx.measureText(bLabel).width;
+    const bxB = bombRightX - bw - 21;
+    const byB = 61;
+    ctx.fillStyle = 'rgba(26, 20, 12, 0.92)';
+    ctx.strokeStyle = '#ffd46b';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(bxB, byB, 18, 18, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.drawImage(bombImg, bxB + 1, byB + 1, 16, 16);
     ctx.restore();
-    ctx.drawImage(bombImg, bombRightX - bw - 18, 62, 16, 16);
     drawOutlinedText(ctx, bLabel, bombRightX, 76, `900 ${fontPx(12, 16)}px Consolas, monospace`, '#ffb74d', '#000', 3, 'right');
   } else {
     drawOutlinedText(ctx, `BOMB:${player.bombs}`, bombRightX, 76, `900 ${fontPx(12, 16)}px Consolas, monospace`, '#ffb74d', '#000', 3, 'right');
@@ -634,12 +702,13 @@ export function renderHud(ctx, game) {
     const vdef = vehicleDef(slug.vehicleType);
     const vLabel = vehicleShortName(vdef);
     const vColor = vdef.color;
+    const VTW = isTouchFont() ? VEHICLE_HUD_TOUCH_EXTRA_W : 0;
     ctx.fillStyle = 'rgba(16, 30, 26, 0.86)';
     ctx.strokeStyle = vColor;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    _hudRects.push({ id: 'vehicleBar', x: 14, y: 96, w: 265, h: 32 });
-    ctx.roundRect(14, 96, 265, 32, 5);
+    _hudRects.push({ id: 'vehicleBar', x: 14, y: 96, w: 265 + VTW, h: 32 });
+    ctx.roundRect(14, 96, 265 + VTW, 32, 5);
     ctx.fill();
     ctx.stroke();
 
@@ -670,20 +739,26 @@ export function renderHud(ctx, game) {
       ctx.fillStyle = ready ? '#6ee3ff' : '#4a8fb0'; ctx.fillRect(208, 118, Math.round(44 * (1 - Math.min(1, tcd / 1.2))), 5);
       ctx.strokeStyle = '#0a120c'; ctx.lineWidth = 1; ctx.strokeRect(208.5, 118.5, 43, 4);
     } else {
-    drawOutlinedText(ctx, `主炮:${slug.cannonAmmo}`, 210, 117, '900 12px "Microsoft YaHei", sans-serif', '#ffe57a', '#000', 3);
+      drawOutlinedText(ctx, `主炮:${slug.cannonAmmo}`, 210, 117, '900 12px "Microsoft YaHei", sans-serif', '#ffe57a', '#000', 3);
     }
     // F = abandon-vehicle ram keycap: green when ready, grey + seconds while cooling down
     const ramCd = game.vehicleRam ? game.vehicleRam.cd : 0;
+    const ramX = 261 + VTW;
     ctx.fillStyle = ramCd > 0 ? '#3a4046' : '#2fbf5a';
-    ctx.fillRect(261, 104, 16, 16);
+    ctx.fillRect(ramX, 104, 16, 16);
     ctx.strokeStyle = ramCd > 0 ? '#6b757e' : '#b8ffcc';
     ctx.lineWidth = 1;
-    ctx.strokeRect(261.5, 104.5, 15, 15);
-    drawOutlinedText(ctx, ramCd > 0 ? String(Math.ceil(ramCd)) : 'F', 269, 117, '900 11px Consolas, monospace', ramCd > 0 ? '#c9d1d8' : '#fff', '#000', 2, 'center');
+    ctx.strokeRect(ramX + 0.5, 104.5, 15, 15);
+    const ramLbl = ramCd > 0 ? String(Math.ceil(ramCd)) : (game.input?.touchMode ? '冲' : 'F');
+    const ramFont = game.input?.touchMode ? '900 11px "Microsoft YaHei", Consolas, monospace' : '900 11px Consolas, monospace';
+    drawOutlinedText(ctx, ramLbl, ramX + 8, 117, ramFont, ramCd > 0 ? '#c9d1d8' : '#fff', '#000', 2, 'center');
     // special-move hint for the first 6s after boarding
     if (vdef.hint && game.mode?.type !== 'arcade' && (game.time || 0) - (slug.boardedAt ?? -99) < 6) {
       game._vehicleHintDraws = (game._vehicleHintDraws || 0) + 1; // debug counter (W6-M12 verify)
-      drawOutlinedText(ctx, game.input?.touchMode ? touchVehicleHint(vdef.hint) : vdef.hint, 24, 146, '900 12px "Microsoft YaHei", sans-serif', vColor, '#000', 3);
+      const hintLine = game.input?.touchMode
+        ? `${touchVehicleHint(vdef.hint)} · 【手雷】主炮 · 【冲撞】弃车`
+        : `${vdef.hint} · 右键/L主炮 · F冲撞 · E下车`;
+      drawOutlinedText(ctx, hintLine, 24, 146, '900 12px "Microsoft YaHei", sans-serif', vColor, '#000', 3);
     }
   }
 
@@ -804,7 +879,7 @@ export function renderHud(ctx, game) {
     ctx.fill();
     ctx.stroke();
     drawOutlinedText(ctx, `${game.scoring.combo} COMBO  x${mult}`, VIEW_WIDTH - 24, 96, `900 ${fontPx(15, 16)}px Consolas, sans-serif`, col, '#000', 3, 'right');
-    const ratio = Math.max(0, Math.min(1, game.scoring.comboTimer / 2.5));
+    const ratio = Math.max(0, Math.min(1, game.scoring.comboTimer / SCORING_CFG.COMBO_WINDOW));
     ctx.fillStyle = '#1b222c';
     ctx.fillRect(VIEW_WIDTH - 180, 103, 156, 5);
     ctx.fillStyle = col;
@@ -866,6 +941,9 @@ export function renderHud(ctx, game) {
     if (enName) {
       drawOutlinedText(ctx, enName, VIEW_WIDTH / 2, by + 20, '700 9px Consolas, monospace', '#b8c8dc', '#000', 2, 'center');
     }
+    if (boss.state === 'enter') {
+      drawOutlinedText(ctx, '装甲展开中', bx + bw - 2, by - 8, '700 10px "Microsoft YaHei", sans-serif', '#b8c2cc', '#000', 2, 'right');
+    }
 
     ctx.fillStyle = '#2b1313';
     ctx.fillRect(bx, by, bw, 12);
@@ -877,14 +955,17 @@ export function renderHud(ctx, game) {
     ctx.fillStyle = hpGrad;
     ctx.fillRect(bx + 2, by + 2, Math.round((bw - 4) * ratio), 8);
 
-    // W6-M9 S9: part mini bars beside the main bar (slot a left, slot b right), bottoms aligned.
+    // W6-M9 S9 / E7: part mini bars beside main bar on desktop, or centered above main bar on touch (clears right thumb)
     const partList = Array.isArray(boss.parts) ? boss.parts : [];
     const pw = 190;
     const ph = 34;
-    const py = by + 20 - ph;
+    const touchParts = isTouchFont();
+    const py = touchParts ? by - 58 : by + 20 - ph;
     for (const part of partList) {
       if (part.slot !== 'a' && part.slot !== 'b') continue;
-      const px = part.slot === 'a' ? bx - 8 - 8 - pw : bx + bw + 8 + 8;
+      const px = touchParts
+        ? (part.slot === 'a' ? VIEW_WIDTH / 2 - pw - 6 : VIEW_WIDTH / 2 + 6)
+        : (part.slot === 'a' ? bx - 8 - 8 - pw : bx + bw + 8 + 8);
       const pr = part.broken ? 0 : Math.max(0, Math.min(1, part.hp / part.maxHp)) * introFill(game);
       _hudRects.push({ id: 'bossPart_' + part.slot, x: px, y: py, w: pw, h: ph, ratio: pr });
       const flash = !part.broken && part.hitFlash > 0;
@@ -934,27 +1015,32 @@ export function renderHud(ctx, game) {
     ctx.restore();
   }
 
-  // W6-S5: non-major banners are a slim top strip (read-only render)
+  // W6-S5 / E5: non-major banners are a slim top strip with adaptive width clamped clear of statsPanel/combo/goArrow
   if (banner && banner.timer > 0 && !banner.major) {
     const alpha = Math.min(1, banner.timer * 2.4);
-    const bx = 320, by = 76, bw = 320, bh = 28;
-    _hudRects.push({ id: 'banner', x: bx, y: by, w: bw, h: bh });
+    const by = 76, bh = 28;
+    const tf = '900 14px "Microsoft YaHei", Consolas, sans-serif';
+    const sf = '12px "Microsoft YaHei", Consolas, sans-serif';
     ctx.save();
+    ctx.font = tf;
+    const tw = ctx.measureText(banner.title).width;
+    let sub = banner.sub ? ' \u00b7 ' + banner.sub : '';
+    ctx.font = sf;
+    const swFull = ctx.measureText(sub).width;
+    const minX = isTouchFont() ? BANNER_MIN_X_TOUCH : BANNER_MIN_X_DESKTOP;
+    const maxX = (game.scoring && game.scoring.combo > 0) ? 764 : BANNER_MAX_X;
+    const bw = Math.min(maxX - minX, Math.max(320, Math.ceil(tw + swFull + 24)));
+    const bx = Math.max(minX, Math.min(maxX - bw, Math.round(VIEW_WIDTH / 2 - bw / 2)));
+    _hudRects.push({ id: 'banner', x: bx, y: by, w: bw, h: bh });
     ctx.globalAlpha = alpha;
     const warn = banner.style === 'warning' || banner.style === 'warn';
     ctx.fillStyle = warn ? 'rgba(170, 14, 14, 0.78)' : 'rgba(10, 14, 30, 0.62)';
     ctx.fillRect(bx, by, bw, bh);
     ctx.fillStyle = banner.color || '#fff26b';
     ctx.fillRect(bx, by, 3, bh);
-    const tf = '900 14px "Microsoft YaHei", Consolas, sans-serif';
-    const sf = '12px "Microsoft YaHei", Consolas, sans-serif';
     ctx.textAlign = 'left';
-    ctx.font = tf;
-    const tw = ctx.measureText(banner.title).width;
-    let sub = banner.sub ? ' \u00b7 ' + banner.sub : '';
-    ctx.font = sf;
     const maxW = bw - 16;
-    let sw = ctx.measureText(sub).width;
+    let sw = swFull;
     if (tw + sw > maxW) {
       while (sub.length > 1 && tw + ctx.measureText(sub + '\u2026').width > maxW) sub = sub.slice(0, -1);
       sub += '\u2026';
@@ -1029,7 +1115,7 @@ export function renderHud(ctx, game) {
     const cdRatio = Math.max(0, Math.min(1, 1 - (game.tongue.cd / 0.35)));
     drawThin(player.y + 6, cdRatio, '#ff79c6');
     let barsH = 3;
-    if (game.abilities) {
+    if (game.abilities && hasAbility(game, 'sonic_croak')) {
       const cRatio = Math.max(0, Math.min(1, (game.abilities.croakEnergy || 0) / 100));
       drawThin(player.y + 11, cRatio, '#4df2ff');
       barsH = 8;
@@ -1053,7 +1139,7 @@ export function renderHud(ctx, game) {
       else statusTxt = '蝌蚪形态';
     } else if (player.mouth) statusTxt = player.mouth.kind === 'goat' ? (game.input?.touchMode ? '含羊! 点【舌】吐' : '含羊! Q吐') : (game.input?.touchMode ? '含弹! 点【舌】吐' : '含弹! Q吐');
     else if (player.swinging) { statusTxt = game.input?.touchMode ? '荡索中 点【跳】松' : '荡索中 跳松'; statusCol = '#f2d9eb'; }
-    else if (game.abilities && (game.abilities.croakEnergy || 0) >= 100) { statusTxt = game.input?.touchMode ? '呱! 点【呱】' : '呱! [I]'; statusCol = '#d6ff80'; }
+    else if (game.abilities && hasAbility(game, 'sonic_croak') && (game.abilities.croakEnergy || 0) >= 100) { statusTxt = game.input?.touchMode ? '呱! 点【呱】' : '呱! [I]'; statusCol = '#d6ff80'; }
     if (statusTxt) {
       drawOutlinedText(ctx, statusTxt, sx, player.y - 100, '900 10px "Microsoft YaHei", Consolas, sans-serif', statusCol, '#000', 3, 'center');
       _hudRects.push({ id: 'playerStatusText', x: sx - 36, y: player.y - 110, w: 72, h: 13 });
@@ -1116,8 +1202,8 @@ export function renderOverlayScreen(ctx, mode, game) {
       ? `${stage.name} 已被解放！准备奔赴下一战场：${nextStage.name}！`
       : '山羊银河大帝彻底覆灭！小青蛙成为海陆空宇宙传奇英雄！';
 
-    drawOutlinedText(ctx, titleText, VIEW_WIDTH / 2, 118, '900 italic 50px Impact, sans-serif', '#ffe94d', '#1c0b00', 9, 'center');
-    drawOutlinedText(ctx, subText, VIEW_WIDTH / 2, 164, '900 20px "Microsoft YaHei", sans-serif', '#96ff6b', '#000', 5, 'center');
+    drawOutlinedText(ctx, titleText, VIEW_WIDTH / 2, 100, '900 italic 50px Impact, sans-serif', '#ffe94d', '#1c0b00', 9, 'center');
+    drawOutlinedText(ctx, subText, VIEW_WIDTH / 2, 136, '900 20px "Microsoft YaHei", sans-serif', '#96ff6b', '#000', 5, 'center');
 
     const powBonus = game.powCount * 1000;
     const timeBonus = Math.ceil(game.timer) * 50;
@@ -1127,7 +1213,7 @@ export function renderOverlayScreen(ctx, mode, game) {
     ctx.strokeStyle = '#ffd84d';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(VIEW_WIDTH / 2 - 245, 194, 490, 198, 10);
+    ctx.roundRect(VIEW_WIDTH / 2 - 245, 168, 490, 196, 10);
     ctx.fill();
     ctx.stroke();
 
@@ -1138,7 +1224,7 @@ export function renderOverlayScreen(ctx, mode, game) {
         ctx,
         '【困难模式 · 蝌蚪币 ×1.5】',
         VIEW_WIDTH / 2,
-        187,
+        160,
         '900 14px "Microsoft YaHei", Consolas, sans-serif',
         '#ff6b6b',
         '#000',
@@ -1153,7 +1239,7 @@ export function renderOverlayScreen(ctx, mode, game) {
         ctx,
         dailyBanner,
         VIEW_WIDTH / 2,
-        187,
+        160,
         '900 15px "Microsoft YaHei", Consolas, sans-serif',
         summary.isNewDailyRecord ? '#ffe94d' : '#6ef2ff',
         '#000',
@@ -1185,52 +1271,86 @@ export function renderOverlayScreen(ctx, mode, game) {
         ];
     rows.forEach(([label, val], i) => {
       if (revT < i * 0.35) return;
-      const y = 226 + i * (rows.length > 5 ? 27 : 32);
+      const y = 196 + i * (rows.length > 5 ? 25 : 29);
       const isTotal = i === rows.length - 1;
       drawOutlinedText(ctx, label, VIEW_WIDTH / 2 - 220, y, `${isTotal ? '900 16px' : '700 14px'} "Microsoft YaHei", Consolas, sans-serif`, isTotal ? '#ffe959' : '#dce7f3', '#000', 3, 'left');
       drawOutlinedText(ctx, val, VIEW_WIDTH / 2 + 220, y, `${isTotal ? '900 18px' : '900 15px'} Consolas, monospace`, isTotal ? '#8eff6b' : '#ffd84d', '#000', 3, 'right');
     });
 
-    // Big Rank Stamp & 5 Medal Icons (A3)
+    // Big Rank Stamp & 5 Medal Icons (E6: clear of gold box bottom y=364, with short labels)
     if (summary && revT >= 1.55) {
       const rankCol = summary.rank === 'S' ? '#ffe94d' : summary.rank === 'A' ? '#7dff6b' : summary.rank === 'B' ? '#5cf2ff' : '#d0dbe8';
-      drawOutlinedText(ctx, summary.rank, VIEW_WIDTH / 2 + 286, 295, '900 italic 84px Impact, sans-serif', rankCol, '#000', 9, 'center');
+      drawOutlinedText(ctx, summary.rank, VIEW_WIDTH / 2 + 286, 276, '900 italic 84px Impact, sans-serif', rankCol, '#000', 9, 'center');
       const medalMap = [
-        ['rescue', 'medalRescue'],
-        ['nodmg', 'medalNodmg'],
-        ['speed', 'medalSpeed'],
-        ['noaim', 'medalNoaim'],
-        ['special', 'medalSpecial'],
+        ['rescue', 'medalRescue', '营救'],
+        ['nodmg', 'medalNodmg', '无伤'],
+        ['speed', 'medalSpeed', '速通'],
+        ['noaim', 'medalNoaim', '无自瞄'],
+        ['special', 'medalSpecial', '专属'],
       ];
-      medalMap.forEach(([mid, imgKey], idx) => {
+      medalMap.forEach(([mid, imgKey, shortLbl], idx) => {
         const earned = summary.medals.includes(mid);
         const mImg = game.assets.images[earned ? imgKey : 'medalLocked'];
+        const mx = VIEW_WIDTH / 2 - 140 + idx * 58;
         if (mImg) {
-          ctx.drawImage(mImg, VIEW_WIDTH / 2 - 140 + idx * 58, 384, 42, 42);
+          ctx.drawImage(mImg, mx, 374, 38, 38);
         }
+        drawOutlinedText(ctx, shortLbl, mx + 19, 426, '700 11px "Microsoft YaHei", sans-serif', earned ? '#ffe98a' : '#8a95a6', '#000', 2.5, 'center');
       });
       if (game.assets.images.coinTadpole) {
-        ctx.drawImage(game.assets.images.coinTadpole, VIEW_WIDTH / 2 + 168, 388, 34, 34);
+        ctx.drawImage(game.assets.images.coinTadpole, VIEW_WIDTH / 2 + 168, 376, 34, 34);
+      }
+      if (!game.mode || game.mode.type === 'campaign') {
+        const totalCoins = game.save?.coins || 0;
+        drawOutlinedText(ctx, `当前持有 ${totalCoins} 蝌蚪币 · 标题页「蛙村基地」可升级武器与能力`, VIEW_WIDTH / 2, 450, '700 13px "Microsoft YaHei", sans-serif', '#b8f4c8', '#000', 3, 'center');
       }
     }
 
     if (summary && summary.route && revT >= 1.2) {
       const rm = game.route?.def?.meta?.[summary.route];
       const rcol = summary.route === 'B' ? '#ffb45a' : '#9be36a';
-      drawOutlinedText(ctx, `路线：${rm?.name || summary.route}（已探索 ${summary.routesDone}/2）`, VIEW_WIDTH / 2 - 220, 378, '700 14px "Microsoft YaHei", Consolas, sans-serif', rcol, '#000', 3, 'left');
+      drawOutlinedText(ctx, `路线：${rm?.name || summary.route}（已探索 ${summary.routesDone}/2）`, VIEW_WIDTH / 2 - 220, 352, '700 14px "Microsoft YaHei", Consolas, sans-serif', rcol, '#000', 3, 'left');
     }
 
     const tch = !!game.input?.touchMode;
     const cta = hasNext
       ? (tch ? `点击屏幕 进入 MISSION ${nextStage.missionNum}：${nextStage.name} ▶` : `按 ENTER / SPACE / 点击画面 进入 MISSION ${nextStage.missionNum}：${nextStage.name} ▶`)
       : (tch ? '点击屏幕 返回主菜单重新挑战全部 8 关！' : '按 ENTER / SPACE 返回主菜单重新挑战全部 8 关！');
-    drawOutlinedText(ctx, cta, VIEW_WIDTH / 2, 444, '900 20px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 5, 'center');
-    if (!tch) drawOutlinedText(ctx, '按 R 重玩本关', VIEW_WIDTH / 2, 476, '700 14px "Microsoft YaHei", sans-serif', '#a8bed4', '#000', 3, 'center');
+    drawOutlinedText(ctx, cta, VIEW_WIDTH / 2, 484, '900 20px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 5, 'center');
+    if (!tch) drawOutlinedText(ctx, '按 R 重玩本关', VIEW_WIDTH / 2, 514, '700 14px "Microsoft YaHei", sans-serif', '#a8bed4', '#000', 3, 'center');
   } else if (mode === 'gameover') {
+    const isCampaign = !game.mode || game.mode.type === 'campaign';
+    const pct = Math.min(100, Math.round(((game.player?.x || 0) / Math.max(1, game.stageLength || WORLD_WIDTH)) * 100));
+    const progLine = game.mode?.type === 'boss_rush'
+      ? `本局推进 ${pct}%`
+      : `本局推进 ${pct}% · 本局已入账 +${game.runStats?.coinsCollected || 0} 蝌蚪币`;
     drawOutlinedText(ctx, 'GAME OVER', VIEW_WIDTH / 2, 195, '900 italic 66px Impact, sans-serif', '#ff4738', '#000', 10, 'center');
     drawOutlinedText(ctx, `在 MISSION ${stage.missionNum}（${stage.name}）暂时撤退了，重整旗鼓再战！`, VIEW_WIDTH / 2, 248, '900 19px "Microsoft YaHei", sans-serif', '#ffd98a', '#000', 5, 'center');
     drawOutlinedText(ctx, `SCORE: ${String(game.score).padStart(7, '0')}`, VIEW_WIDTH / 2, 306, '900 26px Consolas, monospace', '#ffffff', '#000', 5, 'center');
-    drawOutlinedText(ctx, game.input?.touchMode ? '点击屏幕 投币续关本关 (CONTINUE)' : '按 ENTER / SPACE / R 投币续关本关 (CONTINUE)', VIEW_WIDTH / 2, 382, '900 21px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 5, 'center');
+    drawOutlinedText(ctx, progLine, VIEW_WIDTH / 2, 342, '700 15px "Microsoft YaHei", Consolas, sans-serif', '#9be8ff', '#000', 4, 'center');
+    if (game.input?.touchMode) {
+      const drawBtn = (x, y, w, h, label, bg, border, col) => {
+        ctx.save();
+        ctx.fillStyle = bg;
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 10);
+        ctx.fill();
+        ctx.stroke();
+        drawOutlinedText(ctx, label, x + w / 2, y + h / 2 + 7, '900 20px "Microsoft YaHei", sans-serif', col, '#000', 4, 'center');
+        ctx.restore();
+      };
+      if (isCampaign) {
+        drawBtn(250, 404, 215, 52, '再战本关', 'rgba(46, 36, 14, 0.9)', '#ffe26b', '#fff275');
+        drawBtn(495, 404, 215, 52, '回蛙村升级', 'rgba(18, 44, 28, 0.9)', '#7dff8c', '#b8ff9e');
+      } else {
+        drawBtn(372, 404, 216, 52, '再战本关', 'rgba(46, 36, 14, 0.9)', '#ffe26b', '#fff275');
+      }
+    } else {
+      drawOutlinedText(ctx, '按 ENTER / SPACE / R 再战本关 (RETRY)', VIEW_WIDTH / 2, 386, '900 21px "Microsoft YaHei", Consolas, sans-serif', '#fff275', '#000', 5, 'center');
+      drawOutlinedText(ctx, isCampaign ? '[V] 去蛙村花币升级 · [ESC] 返回选关' : '[ESC] 返回选关', VIEW_WIDTH / 2, 420, '700 15px "Microsoft YaHei", Consolas, sans-serif', '#b8f4c8', '#000', 4, 'center');
+    }
   } else if (mode === 'arcade_continue') {
     const ac = game.arcadeContinue || { timer: 0 };
     const n = game.mode?.arcade?.continues || 0;

@@ -9,10 +9,13 @@ import { registerStageMechanic } from './index.js';
 import { isBurrowed } from '../systems/vehicles.js';
 import { renderAcidPoolVfx, renderPanoramicBackdrop } from '../render/vfxRenderer.js';
 
+export const SANDSTORM_OUTER_ALPHA = 0.76; // 沙暴外圈遮罩透明度（原 0.90，降低以保证地形与敌弹可读）
+
 export const DESERT_MECH_CFG = {
   SANDSTORM_RADIUS: 170,
-  SANDSTORM_CYCLE_INTERVAL: 24,
-  SANDSTORM_DURATION: 8.5,
+  SANDSTORM_OUTER_ALPHA,
+  SANDSTORM_CYCLE_INTERVAL: 24, // 沙漠单一沙暴周期(秒)
+  SANDSTORM_DURATION: 6.5,      // 沙漠单一沙暴持续时长(秒)
   QUICKSAND_CROUCH_SEC: 1.0,
   TUNNEL_WARP_DIST: 560,
   WORM_WALL_HP: 28,
@@ -58,6 +61,9 @@ const desertMechanic = {
         m.sandstormActiveLeft = duration;
         m.sandstormMaskActive = true;
         game.sandWindActive = Math.max(game.sandWindActive || 0, duration);
+        if (game.player) {
+          game.particles?.addPopup?.(game.player.x, game.player.y - 105, '⚠ 沙暴逆风来袭！借高台前进！', '#ffd56b', 1.15);
+        }
       },
       enterWormBelly() {
         if (m.wormState !== 'ready') return;
@@ -577,9 +583,26 @@ const desertMechanic = {
       const grad = ctx.createRadialGradient(px, py, r * 0.45, px, py, r * 1.45);
       grad.addColorStop(0, 'rgba(186, 124, 52, 0.0)');
       grad.addColorStop(0.7, 'rgba(168, 106, 38, 0.55)');
-      grad.addColorStop(1, 'rgba(130, 76, 22, 0.90)');
+      grad.addColorStop(1, `rgba(130, 76, 22, ${DESERT_MECH_CFG.SANDSTORM_OUTER_ALPHA})`);
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
+
+      // Highlight enemy bullets over sandstorm veil so incoming fire remains readable
+      const bPulse = 0.76 + 0.24 * Math.sin((game.time || 0) * 18);
+      for (const b of game.enemyBullets) {
+        const bx = b.x - game.camX;
+        if (bx < -24 || bx > VIEW_WIDTH + 24) continue;
+        const br = (b.r || 6) + 4;
+        ctx.strokeStyle = `rgba(255, 240, 112, ${bPulse})`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(bx, b.y, br, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255, 92, 48, 0.42)';
+        ctx.beginPath();
+        ctx.arc(bx, b.y, Math.max(3, br - 3), 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       // Edge arrows pointing to off-visibility enemies
       for (const e of game.enemies) {

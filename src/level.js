@@ -355,6 +355,7 @@ export function createStageData(stageIndex = 0, runSeed = 1) {
     parTime: def.parTime || 180,
     specialMedal: def.specialMedal || null,
     segment: def.segment ? { ...def.segment } : null,
+    weaponWeights: def.weaponWeights ? { ...def.weaponWeights } : null,
   };
 
   const rng = createSeededRng((idx + 1) * 9973 + (Number(runSeed) || 1) * 313);
@@ -363,8 +364,8 @@ export function createStageData(stageIndex = 0, runSeed = 1) {
   const platforms = def.platforms.map((pl) => ({ ...pl }));
   const hazards = (def.hazards || []).map((h) => ({ ...h }));
   const anchors = (def.anchors || []).map((a) => ({ ...a }));
-  const props = def.props.map((p) => ({ ...p, drop: resolveDrop(p.drop) }));
-  const pows = def.pows.map((p) => ({ ...p, drop: resolveDrop(p.drop), rescued: false }));
+  const props = def.props.map((p) => ({ ...p, drop: resolveDrop(p.drop), randomWeapon: p.drop === 'WEAPON' }));
+  const pows = def.pows.map((p) => ({ ...p, drop: resolveDrop(p.drop), randomWeapon: p.drop === 'WEAPON', rescued: false }));
 
   const toadSlug = {
     x: def.slugX || 1600,
@@ -406,8 +407,8 @@ export function createStageData(stageIndex = 0, runSeed = 1) {
         platforms: (B.platforms || []).map((pl) => ({ ...pl, route: 'B' })),
         hazards: (B.hazards || []).map((h) => ({ ...h, route: 'B' })),
         anchors: (B.anchors || []).map((a) => ({ ...a, route: 'B' })),
-        props: (B.props || []).map((p) => ({ ...p, drop: resolveDrop(p.drop), route: 'B' })),
-        pows: (B.pows || []).map((p) => ({ ...p, drop: resolveDrop(p.drop), rescued: false, route: 'B' })),
+        props: (B.props || []).map((p) => ({ ...p, drop: resolveDrop(p.drop), randomWeapon: p.drop === 'WEAPON', route: 'B' })),
+        pows: (B.pows || []).map((p) => ({ ...p, drop: resolveDrop(p.drop), randomWeapon: p.drop === 'WEAPON', rescued: false, route: 'B' })),
         encounters: (B.acts || []).map((act) => ({
           ...act,
           route: 'B',

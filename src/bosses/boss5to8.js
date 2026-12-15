@@ -12,8 +12,17 @@ import { getPartAnchorWorld } from './bossParts.js';
 import { markSpecialChallenge } from '../systems/scoring.js';
 import { logEvent } from '../systems/setPieces.js';
 import { renderWeakpointCoreVfx, drawStarFlare } from '../render/vfxRenderer.js';
+import { renderShootReticle } from '../render/gamefeelVfx.js';
 
 const METEOR_SPRITES = ['propMeteor1', 'propMeteor2', 'propMeteor3'];
+const BARREL_TONGUE_HIT_R = 54; // M5 海洋 Boss 舌头踢滚油桶判定半径(px)
+const SKY_ENGINE_OFFSET_X = -86; // M7 苍穹飞艇引擎挂点 X 偏移(px，前探避开 Boss 本体截胡)
+const SKY_ENGINE_OFFSET_Y = -34; // M7 苍穹飞艇引擎挂点 Y 偏移(px)
+const P3_LOW_DIVE_WINDUP_SEC = 0.42; // M7 天空飞艇 P3 低空俯冲蓄力前摇(秒)
+const EMPEROR_P3_DURATION = 1.85; // M8 银河大帝 P3 引力光束+陨石组合技时长(秒)
+const EMPEROR_P3_BEAM_WINDUP = 0.85; // M8 银河大帝 P3 真身细光束预警时长(秒)
+const EMPEROR_P3_METEOR_THROW_AT = 1.15; // M8 银河大帝 P3 掷出可舌反陨石弹时间点(秒)
+const EMPEROR_P3_PATROL_GAP = 0.85; // M8 银河大帝 P3 收尾巡航间隙(秒)
 
 export function initBoss5to8(game) {
   const b = game.boss;
@@ -54,8 +63,8 @@ export function initBoss5to8(game) {
     // Zeppelin exposed engine pod grapple point
     b.crackProps.push({
       kind: 'boss_engine',
-      x: b.targetX - 40,
-      y: b.baseY - 40,
+      x: b.targetX + SKY_ENGINE_OFFSET_X,
+      y: b.baseY + SKY_ENGINE_OFFSET_Y,
       latchTimer: 0,
       alive: true,
       respawnTimer: 0,
@@ -115,6 +124,14 @@ export function updateBoss5to8(game, dt) {
         // Wait until Boss finishes its 2s 'enter' slide before barrel can be kicked into cannon mouth
         if (b.state === 'enter') continue;
         // Player bullet or tongue kicks the barrel rolling toward Boss cannon mouth!
+        if (t && t.state !== 'ready' && Math.hypot(t.tipX - cp.x, t.tipY - (cp.y - 36)) < BARREL_TONGUE_HIT_R) {
+          cp.rolling = true;
+          cp.vx = 460;
+          t.state = 'retracting';
+          game.particles.spawnHitSparks(cp.x, cp.y - 36, '#ffae38', 10);
+          game.audio?.playHitImpact?.('metal', 0, false);
+          continue;
+        }
         for (let i = game.playerBullets.length - 1; i >= 0; i--) {
           const pb = game.playerBullets[i];
           if (Math.abs(pb.x - cp.x) < 38 && Math.abs(pb.y - (cp.y - 38)) < 46) {
@@ -194,8 +211,8 @@ export function updateBoss5to8(game, dt) {
     }
     for (const cp of b.crackProps) {
       if (!cp.alive || cp.kind !== 'boss_engine') continue;
-      cp.x = b.x - 45;
-      cp.y = b.y - 45;
+      cp.x = b.x + SKY_ENGINE_OFFSET_X;
+      cp.y = b.y + SKY_ENGINE_OFFSET_Y;
       // Crack: Tongue latches onto zeppelin engine -> 3x continuous damage + crack!
       const tongueNear =
         t &&
@@ -350,6 +367,18 @@ export function renderBoss5to8Fg(game, ctx) {
       if (cp.rolling) ctx.rotate(game.time * 14);
       ctx.drawImage(im, -tw / 2, -th / 2, tw, th);
       ctx.restore();
+      if (!cp.rolling && b.state !== 'enter') {
+        const shift = ((game.time || 0) * 28) % 14;
+        ctx.save();
+        ctx.font = '900 15px Consolas, monospace';
+        ctx.textAlign = 'left';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = '#1b0a04';
+        ctx.fillStyle = '#ff9b38';
+        ctx.strokeText('>>>', sx + 22 + shift, cp.y - 34);
+        ctx.fillText('>>>', sx + 22 + shift, cp.y - 34);
+        ctx.restore();
+      }
     } else if (cp.kind === 'boss_mine') {
       const my = cp.y + Math.sin(cp.bob || 0) * 12;
       if (imgs.propSeaMine) {
@@ -368,6 +397,7 @@ export function renderBoss5to8Fg(game, ctx) {
         ctx.stroke();
         ctx.restore();
       }
+      renderShootReticle(ctx, sx, my, game.time || 0);
     } else if (cp.kind === 'boss_tentacle') {
       const tImg = imgs.propBossTentacle;
       if (tImg) {
@@ -429,6 +459,20 @@ export function renderBoss5to8Fg(game, ctx) {
         ctx.stroke();
       }
       ctx.restore();
+      if (!cp.hurled) {
+        const pulse = 0.84 + 0.16 * Math.sin((game.time || 0) * 10);
+        ctx.save();
+        ctx.strokeStyle = Math.floor((game.time || 0) * 8) % 2 === 0
+          ? 'rgba(140, 250, 255, 0.84)'
+          : 'rgba(214, 138, 255, 0.88)';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([7, 6]);
+        ctx.beginPath();
+        ctx.arc(sx, cp.y, 33 * pulse, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
     }
   }
 
@@ -519,6 +563,19 @@ export function renderBoss5to8Fg(game, ctx) {
       drawStarFlare(ctx, tipX, sweepY, 22, 5, '#ffffff', 'rgba(110, 245, 255, 0.8)', 0.85, (game.time || 0) * 6);
     }
     ctx.restore();
+  } else if (sid === 'sky' && b.state === 'p3_low_dive' && (b._p3Windup || 0) > 0) {
+    const bx = b.x - game.camX;
+    const pulse = 0.5 + 0.5 * Math.sin((game.time || 0) * 26);
+    ctx.save();
+    ctx.strokeStyle = `rgba(110, 242, 255, ${0.45 + pulse * 0.45})`;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([10, 8]);
+    ctx.beginPath();
+    ctx.moveTo(bx, b.y - 40);
+    ctx.lineTo(Math.max(120, bx - 220), GROUND_Y - 75);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
   } else if (sid === 'space' && b.state === 'p3_meteor_orbit') {
     const bx = b.x - game.camX;
     const by = b.y - 115;
@@ -536,6 +593,18 @@ export function renderBoss5to8Fg(game, ctx) {
     ctx.beginPath();
     ctx.arc(bx, by, 125, 0, Math.PI * 2);
     ctx.stroke();
+    if (!b._p3BeamFired && typeof b._p3BeamY === 'number') {
+      const pulse = 0.55 + 0.45 * Math.sin((game.time || 0) * 28);
+      ctx.strokeStyle = `rgba(255, 69, 181, ${0.42 + pulse * 0.48})`;
+      ctx.lineWidth = 3 + pulse * 2;
+      ctx.setLineDash([14, 8]);
+      ctx.lineDashOffset = (game.time || 0) * 180;
+      ctx.beginPath();
+      ctx.moveTo(0, b._p3BeamY);
+      ctx.lineTo(bx - 40, b._p3BeamY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     ctx.restore();
   }
 }
@@ -667,7 +736,8 @@ registerBossP3Handler('sky', {
     if (roll >= 0.48) return false;
     const b = game.boss;
     b.state = 'p3_low_dive';
-    b.stateTimer = 1.8;
+    b._p3Windup = P3_LOW_DIVE_WINDUP_SEC;
+    b.stateTimer = 1.8 + P3_LOW_DIVE_WINDUP_SEC;
     b._p3DiveDir = -1;
     b._p3FireCd = 0.45;
     game.audio.playBossWarning();
@@ -677,6 +747,12 @@ registerBossP3Handler('sky', {
   },
   updateState(game, dt) {
     const b = game.boss;
+    if ((b._p3Windup || 0) > 0) {
+      b._p3Windup = Math.max(0, b._p3Windup - dt);
+      b.y += ((b.baseY - 18) - b.y) * Math.min(1, dt * 5);
+      b.x += (game.nextFxRandom() - 0.5) * 3;
+      return;
+    }
     // Swoop low toward GROUND_Y - 75 so exposed engine pod is reachable
     b.y += ((GROUND_Y - 75) - b.y) * Math.min(1, dt * 4.5);
     b.x += (b._p3DiveDir || -1) * 320 * dt;
@@ -695,36 +771,69 @@ registerBossP3Handler('sky', {
   },
 });
 
-// 8. Space (Galactic Emperor): Summon 3 orbiting propMeteor1~3 + 1.6s gravity-well pull barrage
+// 8. Space (Galactic Emperor): Orbiting meteors + gravity pull + internal horizontal beam + reflectable meteor toss
 registerBossP3Handler('space', {
   tryAttack(game, roll) {
     if (roll >= 0.48) return false;
     const b = game.boss;
     b.state = 'p3_meteor_orbit';
-    b.stateTimer = 1.6;
-    b._p3PulseCd = 0.55;
+    b.stateTimer = EMPEROR_P3_DURATION;
+    b._p3Elapsed = 0;
+    b._p3BeamY = Math.max(190, Math.min(GROUND_Y - 50, game.player.y - 40));
+    b._p3BeamFired = false;
+    b._p3MeteorThrown = false;
     ensureEmperorP3Meteors(b);
     game.audio.playBossWarning();
-    game.particles.addPopup(b.x - 40, b.y - 210, '⚠ 陨石环绕 · 引力井牵引!', '#d67bff', 1.2);
+    game.particles.addPopup(b.x - 40, b.y - 210, '⚠ 引力牵引 · 真身光束与陨石!', '#d67bff', 1.2);
     logEvent(game, 'boss_move', 'p3_meteor_orbit');
     return true;
   },
   updateState(game, dt) {
     const b = game.boss;
+    b._p3Elapsed = (b._p3Elapsed || 0) + dt;
     // Gentle gravity pull toward Emperor center
     const dx = (b.x - 160) - game.player.x;
     if (Math.abs(dx) > 16) {
       game.player.x += Math.sign(dx) * Math.min(Math.abs(dx), 85 * dt);
     }
-    b._p3PulseCd = (b._p3PulseCd || 0.55) - dt;
-    if (b._p3PulseCd <= 0) {
-      b._p3PulseCd = 0.72;
-      bossFireRadialRing(game, 8, '#d67bff');
+    // Beat 1: Emperor's true-form narrow horizontal beam (handled internally, never logs 'hlaser')
+    if (!b._p3BeamFired && b._p3Elapsed >= EMPEROR_P3_BEAM_WINDUP) {
+      b._p3BeamFired = true;
+      b.fireAnim = 0.55;
+      const beamY = typeof b._p3BeamY === 'number' ? b._p3BeamY : (GROUND_Y - 80);
+      game.audio.playBossLaser();
+      game.shake = Math.max(game.shake, 8);
+      game.particles.spawnLaserBeam(b.x - 50, beamY, game.camX - 40, beamY, '#ff45b5', 22, 0.36);
+      if (Math.abs((game.player.y - 45 * game._playerHurtBox().scale) - beamY) < 30) {
+        game.hurtPlayer(22, { heavy: true });
+      }
+    }
+    // Beat 2: Toss 1 glowing purple meteor projectile from the orbit ring (swallowable/spittable, keeps >=3 orbiting meteors intact)
+    if (!b._p3MeteorThrown && b._p3Elapsed >= EMPEROR_P3_METEOR_THROW_AT) {
+      b._p3MeteorThrown = true;
+      const sx = b.x - 95;
+      const sy = b.y - 115;
+      const mdx = game.player.x - sx;
+      const mdy = (game.player.y - 42) - sy;
+      const mdist = Math.max(1, Math.hypot(mdx, mdy));
+      game.enemyBullets.push({
+        kind: 'plasma',
+        x: sx,
+        y: sy,
+        vx: (mdx / mdist) * 340,
+        vy: (mdy / mdist) * 340,
+        r: 13,
+        dmg: 18,
+        life: 3.5,
+        color: '#e07bff',
+      });
+      game.particles.spawnMuzzleFlash(sx, sy, mdx / mdist, mdy / mdist, 22, '#e07bff');
+      game.audio.playShot('PLASMA');
     }
     if (b.stateTimer <= 0) {
       b._noBodyContact = false;
       b.state = 'patrol';
-      b.stateTimer = 1.05;
+      b.stateTimer = EMPEROR_P3_PATROL_GAP;
     }
   },
 });

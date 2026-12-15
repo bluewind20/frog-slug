@@ -110,17 +110,59 @@ export function findPartAt(game, x, y) {
   return null;
 }
 
-// Part-priority horizontal band. Returns { hit, part }.
-export function bossHitTest(game, x, y) {
+// Slab ray-vs-AABB test for bullet segment P(t)=(x+vx*t, y+vy*t), t in [0, maxT].
+function rayHitsBoxInTime(x, y, vx, vy, maxT, box) {
+  let tmin = 0;
+  let tmax = maxT;
+  if (Math.abs(vx) < 1e-6) {
+    if (x < box.x0 || x > box.x1) return false;
+  } else {
+    const inv = 1 / vx;
+    let t1 = (box.x0 - x) * inv;
+    let t2 = (box.x1 - x) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+  if (Math.abs(vy) < 1e-6) {
+    if (y < box.y0 || y > box.y1) return false;
+  } else {
+    const inv = 1 / vy;
+    let t1 = (box.y0 - y) * inv;
+    let t2 = (box.y1 - y) * inv;
+    if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+    tmin = Math.max(tmin, t1);
+    tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return false;
+  }
+  return tmax >= 0 && tmin <= maxT;
+}
+
+// Part-priority hit test. Without `bullet`, keeps the exact legacy horizontal band contract (tests).
+// With a real `bullet`, only lets it pass through the body when its remaining trajectory actually hits a live part.
+export function bossHitTest(game, x, y, bullet = null) {
   const b = game.boss;
   if (!b || !b.active || b.dead) return { hit: false, part: null };
   const part = findPartAt(game, x, y);
   if (part) return { hit: true, part };
   const inBody = Math.abs(x - b.x) < BODY_HALF_W && y >= b.y - BODY_TOP && y <= b.y + BODY_BOTTOM;
   if (!inBody) return { hit: false, part: null };
-  for (const p of liveParts(game)) {
-    const r = getPartWorldBox(game, p, BOSS_PART_CFG.HIT_PAD);
-    if (y >= r.y0 && y <= r.y1) return { hit: false, part: null }; // inside a part's band but off the part: keep flying
+  if (!bullet) {
+    for (const p of liveParts(game)) {
+      const r = getPartWorldBox(game, p, BOSS_PART_CFG.HIT_PAD);
+      if (y >= r.y0 && y <= r.y1) return { hit: false, part: null }; // inside a part's band but off the part: keep flying
+    }
+    return { hit: true, part: null };
+  }
+  const maxT = Math.max(0, bullet.life || 0);
+  const vx = bullet.vx || 0;
+  const vy = bullet.vy || 0;
+  if (maxT > 0 && (vx !== 0 || vy !== 0)) {
+    for (const p of liveParts(game)) {
+      const r = getPartWorldBox(game, p, BOSS_PART_CFG.HIT_PAD);
+      if (rayHitsBoxInTime(x, y, vx, vy, maxT, r)) return { hit: false, part: null };
+    }
   }
   return { hit: true, part: null };
 }
@@ -186,11 +228,16 @@ export function breakBossPart(game, partId, cause = 'debug') {
   game.shake = Math.max(game.shake || 0, 8);
   if (game.audio && typeof game.audio.playExplosion === 'function') game.audio.playExplosion(true);
 
-  // Abort an in-progress telegraph/attack that belongs to this part (already fired bullets keep flying).
+  // Abort an in-progress telegraph/attack (including attack_windup) that belongs to this part (already fired bullets keep flying).
   const abort = part.moves.map((m) => MOVE_STATE[m]).filter(Boolean);
-  if (abort.length && abort.includes(b.state)) {
+  const abortWindup = b.state === 'attack_windup' && part.moves.includes(b._windupMoveId);
+  if ((abort.length && abort.includes(b.state)) || abortWindup) {
     b.state = 'patrol';
     b.stateTimer = 0.9;
+    b._windupFireFn = null;
+    b._windupMoveId = null;
+    b._windupPartId = null;
+    b._bombWindup = 0;
   }
 
   if (cause === 'killed' || cause === 'debug') {

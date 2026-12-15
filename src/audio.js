@@ -19,6 +19,9 @@ export const IS_IOS = /iPad|iPhone|iPod/.test(_ua) || (/Macintosh/.test(_ua) && 
 export const MOBILE_AUDIO = IS_TOUCH_DEV || IS_IOS;
 // iOS only grants audio activation on these (touchstart / pointerdown are not reliable there).
 const UNLOCK_EVENTS = ['touchend', 'pointerup', 'click', 'keydown'];
+const HIT_IMPACT_THROTTLE_MS = 45;  // 普通命中音效节流间隔(ms)
+const KILL_IMPACT_THROTTLE_MS = 25; // 击杀命中音效独立节流间隔(ms)
+const EMPTY_CLICK_THROTTLE_MS = 180; // 空弹/弹药耗尽金属咔哒声节流间隔(ms)
 
 function canPlayOggOpus() {
   try {
@@ -1657,9 +1660,11 @@ export class ArcadeAudio {
     this._playTone(freq, freq * 0.62, dur, 'sine', gainVal, null, delay);
   }
 
-  playHitImpact(material = 'flesh', combo = 0) {
+  playHitImpact(material = 'flesh', combo = 0, isKill = false) {
     this._mark('playHitImpact');
-    if (!this._throttle(`hit_${material}`, 45)) return;
+    const thrKey = isKill ? `kill_${material}` : `hit_${material}`;
+    const thrMs = isKill ? KILL_IMPACT_THROTTLE_MS : HIT_IMPACT_THROTTLE_MS;
+    if (!this._throttle(thrKey, thrMs)) return;
     if (material === 'metal') {
       this._playTone(1200, 1150, 0.06, 'square', 0.1);
       this._playTone(2350, 2280, 0.12, 'sine', 0.1);
@@ -1674,6 +1679,17 @@ export class ArcadeAudio {
         this._playTone(f, f, 0.05, 'triangle', 0.08, null, 0.012);
       }
     }
+    if (isKill) {
+      this._playTone(material === 'metal' ? 2800 : 1900, material === 'metal' ? 1400 : 880, 0.055, 'triangle', 0.16);
+      this._sub(65, 0.11, 0.32);
+    }
+  }
+
+  playEmptyClick() {
+    this._mark('playEmptyClick');
+    if (!this._throttle('empty_click', EMPTY_CLICK_THROTTLE_MS)) return;
+    this._playTone(1350, 760, 0.028, 'square', 0.11);
+    this._playNoise(0.02, 2600, 'highpass', 0.12);
   }
 
   playEnemyTelegraph(type = 'rifle') {

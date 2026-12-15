@@ -9,14 +9,22 @@ import { registerStageMechanic } from './index.js';
 import { renderPanoramicBackdrop } from '../render/vfxRenderer.js';
 import { commitRoute } from '../systems/routes.js';
 import {
-  createMinecart, updateMinecart, minecartIsolation, renderMinecartRails, renderMinecartFg, renderMinecartJunction,
+  createMinecart, updateMinecart, minecartIsolation, renderMinecartRails, renderMinecartFg, renderMinecartJunction, obstacleLive,
 } from './segments/minecart.js';
 
 export const CAVE_MECH_CFG = {
   DARKNESS_ALPHA: 0.75, // 25% ambient brightness
+  BOSS_DARKNESS_ALPHA: 0.45, // Boss 战渲染用暗幕透明度（不修改 m.darknessAlpha 以兼容 verify_T7.4）
   BASE_LIGHT_RADIUS: 88,
   GLOW_LIGHT_RADIUS: 200,
   GLOW_DURATION: 20.0,
+  ENEMY_WINDUP_LIGHT_R: 85, // 敌兵开枪前摇蓄力照明半径(px)
+  HAZARD_LIGHT_R: 78, // Boss 落石预警地面落点照明半径(px)
+  HAZARD_TOP_LIGHT_R: 48, // Boss 落石预警顶部叹号照明半径(px)
+  BOSS_LIGHT_R: 170, // Boss 本体照明半径(px)
+  MAGMA_LIGHT_R: 95, // Boss P3 岩浆柱照明半径(px)
+  CART_BEAM_OFFSETS: [90, 180], // 矿车激活时车头前方探照灯光锥偏移(px)
+  CART_OBSTACLE_LIGHT_R: 55, // 矿车当前轨道存活路障柔光半径(px)
   CART_SPEED: 230,
   TRACK_LOW_Y: GROUND_Y - 12,
   TRACK_HIGH_Y: 310,
@@ -227,7 +235,8 @@ const caveMechanic = {
       dctx.save();
       dctx.globalCompositeOperation = 'source-over';
       dctx.clearRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
-      dctx.fillStyle = `rgba(6, 8, 18, ${m.darknessAlpha})`;
+      const veilAlpha = game.boss?.active ? CAVE_MECH_CFG.BOSS_DARKNESS_ALPHA : m.darknessAlpha;
+      dctx.fillStyle = `rgba(6, 8, 18, ${veilAlpha})`;
       dctx.fillRect(0, 0, VIEW_WIDTH, VIEW_HEIGHT);
 
       dctx.globalCompositeOperation = 'destination-out';
@@ -251,14 +260,54 @@ const caveMechanic = {
         if (sx >= -60 && sx <= VIEW_WIDTH + 60) punch(sx, ff.y, 64);
       }
 
-      // Enemy muzzle flashes & bullets reveal positions
+      // Enemy windup telegraphs, muzzle flashes & bullets reveal positions
       for (const e of game.enemies) {
         if (e.shootAnim > 0) {
           punch(e.x - game.camX, e.y - 40, 115);
+        } else if (e.windupTimer > 0) {
+          punch(e.x - game.camX, e.y - 44, CAVE_MECH_CFG.ENEMY_WINDUP_LIGHT_R);
         }
       }
       for (const b of game.enemyBullets) {
         punch(b.x - game.camX, b.y, 52);
+      }
+
+      // Boss drop-hazard telegraphs (ground impact & overhead chevron)
+      for (const hz of game.bossHazards || []) {
+        const sx = hz.x - game.camX;
+        if (sx < -80 || sx > VIEW_WIDTH + 80) continue;
+        punch(sx, GROUND_Y - 12, CAVE_MECH_CFG.HAZARD_LIGHT_R);
+        punch(sx, 48, CAVE_MECH_CFG.HAZARD_TOP_LIGHT_R);
+      }
+
+      // Boss body & P3 magma columns
+      if (game.boss?.active && !game.boss.dead) {
+        punch(game.boss.x - game.camX, game.boss.y - 110, CAVE_MECH_CFG.BOSS_LIGHT_R);
+        if (Array.isArray(game.boss._p3MagmaXs)) {
+          for (const mx of game.boss._p3MagmaXs) {
+            const msx = mx - game.camX;
+            if (msx < -100 || msx > VIEW_WIDTH + 100) continue;
+            punch(msx, GROUND_Y - 100, CAVE_MECH_CFG.MAGMA_LIGHT_R);
+            punch(msx, GROUND_Y - 220, CAVE_MECH_CFG.MAGMA_LIGHT_R);
+          }
+        }
+      }
+
+      // Minecart forward headlight beam + soft glow on live obstacles only
+      const cart = m.mineDash;
+      if (cart && cart.state === 'active') {
+        const trackY = cart.tracks[cart.track]?.y ?? CAVE_MECH_CFG.TRACK_LOW_Y;
+        const cartSx = cart.x - game.camX;
+        CAVE_MECH_CFG.CART_BEAM_OFFSETS.forEach((off, idx) => {
+          punch(cartSx + off, trackY - 34, 96 + idx * 36);
+        });
+        for (const ob of cart.obstacles || []) {
+          if (!obstacleLive(cart, ob)) continue;
+          const osx = ob.x - game.camX;
+          if (osx < -60 || osx > VIEW_WIDTH + 60) continue;
+          const oy = (cart.tracks[ob.track]?.y ?? trackY) - 24;
+          punch(osx, oy, CAVE_MECH_CFG.CART_OBSTACLE_LIGHT_R);
+        }
       }
       dctx.restore();
 

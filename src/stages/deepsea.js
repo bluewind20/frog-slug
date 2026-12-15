@@ -45,7 +45,7 @@ export default {
     { x: 7450, y: 165 },
   ],
   hazards: [
-    { kind: 'geyser', x: 1230, w: 64, phase: 0, underwater: true },
+    { kind: 'geyser', x: 1050, w: 64, phase: 0, underwater: true },
     { kind: 'geyser', x: 3480, w: 64, phase: 1.0, underwater: true },
     { kind: 'geyser', x: 5680, w: 64, phase: 2.0, underwater: true },
     { kind: 'mine', x: 830, y: 295, hp: 2, alive: true, bob: 0 },
@@ -91,7 +91,8 @@ export default {
           { x: 1400, y: 300, w: 130, style: 'ice', m8: true },
           { x: 1650, y: 380, w: 130, style: 'ice', m8: true },
         ],
-        props: [],
+        props: [{ kind: 'crate', x: 1460, y: 300, hp: 3, drop: 'WEAPON', m8: true }],
+        coins: Array.from({ length: 8 }, (_, i) => ({ x: 1120 + i * 75, y: 340 - (i % 2) * 55, m8: true })),
         pickups: [],
         relic: { id: 'relic_form_frozen', x: 1700, y: 330 },
       },

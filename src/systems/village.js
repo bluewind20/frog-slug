@@ -27,10 +27,28 @@ import {
   recruitCharacterWithCoins,
   upgradeCharacterPassive,
   getCharacterPassiveLevel,
+  getCharacterPassiveCost,
 } from './characters.js';
 import { getDailyChallengeConfig } from './modes.js';
 
 export { WEAPON_UPGRADE_COSTS, MAX_WEAPON_UPGRADE_LVL };
+
+export const VILLAGE_LV3_CFG = Object.freeze({
+  SMITH_DISCOUNT: 0.85,          // 铁匠铺 Lv.3 武器改装 85 折
+  TAILOR_DISCOUNT: 0.80,         // 裁缝铺 Lv.3 击杀特效 8 折
+  DOJO_DISCOUNT: 0.85,           // 训练场 Lv.3 角色特训 85 折
+  SUPPLY_SHIELD: 80,             // 补给站 Lv.3 开局护盾 80（原 60）
+  SUPPLY_BONUS_BOMBS: 2,         // 补给站 Lv.3 任意出击补给额外 +2 手雷
+});
+
+export const VILLAGE_LV3_BONUSES = Object.freeze({
+  smith: 'Lv.3 实效：武器改装 85 折 + 拾取同类枪叠加 +50% 弹药',
+  tailor: 'Lv.3 实效：击杀特效 8 折 + 装备特效每 10 连杀额外掉 15 币',
+  dojo: 'Lv.3 实效：角色特训 85 折 + 呱鸣充能效率 +20%',
+  supply: 'Lv.3 实效：开局护盾 80 + 出击补给额外附带 +2 手雷（仅战役/每日）',
+  radio: 'Lv.3 实效：每日挑战赏金倍率提升至 1.50×',
+  guard: 'Lv.3 实效：宽恕投降山羊额外掉 25 币并回 1 心（满血转 +30 护盾）',
+});
 
 export const VILLAGE_WIDTH = Math.round(VIEW_WIDTH * 1.5); // 1440px (1.5 screens)
 
@@ -205,7 +223,10 @@ export function createVillageState(game) {
         v.modalMsgTimer = 2.0;
         return false;
       }
-      const cost = WEAPON_UPGRADE_COSTS[cur];
+      const baseCost = WEAPON_UPGRADE_COSTS[cur];
+      const cost = getBuildingLevel(game.save, 'smith') >= 3
+        ? Math.round(baseCost * VILLAGE_LV3_CFG.SMITH_DISCOUNT)
+        : baseCost;
       if ((game.save.coins || 0) < cost) {
         v.modalMsg = `蝌蚪币不足（需 ${cost}）`;
         v.modalMsgTimer = 2.0;
@@ -239,12 +260,15 @@ export function createVillageState(game) {
         v.modalMsgTimer = 1.8;
         return true;
       }
-      if ((game.save.coins || 0) < style.cost) {
-        v.modalMsg = `蝌蚪币不足（需 ${style.cost}）`;
+      const styleCost = getBuildingLevel(game.save, 'tailor') >= 3
+        ? Math.round(style.cost * VILLAGE_LV3_CFG.TAILOR_DISCOUNT)
+        : style.cost;
+      if ((game.save.coins || 0) < styleCost) {
+        v.modalMsg = `蝌蚪币不足（需 ${styleCost}）`;
         v.modalMsgTimer = 2.0;
         return false;
       }
-      game.save.coins -= style.cost;
+      game.save.coins -= styleCost;
       game.save.village.ownedCosmetics.push(styleId);
       game.save.village.cosmetics.killVfx = styleId;
       game.saveSystem.persist();
@@ -280,7 +304,7 @@ export function createVillageState(game) {
         v.modalMsgTimer = 1.8;
         return false;
       }
-      const cost = CHARACTER_PASSIVE_UPGRADE_COSTS[cur];
+      const cost = getCharacterPassiveCost(game, charId);
       if (!upgradeCharacterPassive(game, charId)) {
         v.modalMsg = `蝌蚪币不足（特训需 ${cost}）`;
         v.modalMsgTimer = 2.0;
@@ -323,16 +347,29 @@ export function createVillageState(game) {
       if (getBuildingLevel(game.save, 'supply') < 2) return false;
       const info = SUPPLY_BUFFS.find((b) => b.id === buffId);
       if (!info) return false;
+      if (!Array.isArray(game.save.village.ownedStartBuffs)) {
+        game.save.village.ownedStartBuffs = [];
+        if (game.save.village.startBuff) game.save.village.ownedStartBuffs.push(game.save.village.startBuff);
+      }
+      if (game.save.village.ownedStartBuffs.includes(buffId)) {
+        game.save.village.startBuff = buffId;
+        game.saveSystem.persist();
+        game.audio.playStageSelect();
+        v.modalMsg = `已装备出击补给：${info.name}（永久解锁免费切换）`;
+        v.modalMsgTimer = 2.0;
+        return true;
+      }
       if ((game.save.coins || 0) < info.cost) {
         v.modalMsg = `蝌蚪币不足（需 ${info.cost}）`;
         v.modalMsgTimer = 2.0;
         return false;
       }
       game.save.coins -= info.cost;
+      game.save.village.ownedStartBuffs.push(buffId);
       game.save.village.startBuff = buffId;
       game.saveSystem.persist();
       game.audio.playPickup(true);
-      v.modalMsg = `下次出击生效：${info.name}！`;
+      v.modalMsg = `已解锁并装备出击补给：${info.name}！`;
       v.modalMsgTimer = 2.0;
       return true;
     },
@@ -788,9 +825,9 @@ function _renderVillageModal(ctx, game, v) {
   ctx.textAlign = 'left';
   ctx.fillText(`${def.name} (Lv.${lvl})`, 188, 120);
 
-  ctx.fillStyle = '#a8c2d8';
-  ctx.font = '700 13px "Microsoft YaHei", sans-serif';
-  ctx.fillText(def.desc, 188, 146);
+  ctx.fillStyle = lvl >= 3 ? '#9dff8c' : '#a8c2d8';
+  ctx.font = '700 12px "Microsoft YaHei", sans-serif';
+  ctx.fillText(lvl >= 3 ? (VILLAGE_LV3_BONUSES[def.id] || def.desc) : `${def.desc} · ${VILLAGE_LV3_BONUSES[def.id] || ''}`, 188, 146);
 
   // Close button
   ctx.fillStyle = '#522222';
@@ -841,7 +878,10 @@ function _renderVillageModal(ctx, game, v) {
       ctx.fillText(`${w} Lv.${uLvl}/3`, bx + 52, by + 26);
       ctx.fillStyle = '#ffe55c';
       ctx.font = '700 11px "Microsoft YaHei", sans-serif';
-      ctx.fillText(uLvl >= MAX_WEAPON_UPGRADE_LVL ? '已满级' : `${WEAPON_UPGRADE_COSTS[uLvl]}币`, bx + 52, by + 46);
+      const wCost = uLvl >= MAX_WEAPON_UPGRADE_LVL
+        ? 0
+        : (lvl >= 3 ? Math.round(WEAPON_UPGRADE_COSTS[uLvl] * VILLAGE_LV3_CFG.SMITH_DISCOUNT) : WEAPON_UPGRADE_COSTS[uLvl]);
+      ctx.fillText(uLvl >= MAX_WEAPON_UPGRADE_LVL ? '已满级' : `${wCost}币`, bx + 52, by + 46);
       const nextHint = uLvl === 0
         ? 'Lv1: 弹量+30%'
         : uLvl === 1
@@ -917,7 +957,8 @@ function _renderVillageModal(ctx, game, v) {
       ctx.textAlign = 'center';
       ctx.fillText(st.label.slice(0, 5), bx + 56, 363);
       ctx.fillStyle = eq ? '#7dff6b' : owned ? '#9be8ff' : '#ffe55c';
-      ctx.fillText(eq ? '已装备' : owned ? '点击装备' : `${st.cost}币`, bx + 56, 384);
+      const vCost = lvl >= 3 ? Math.round(st.cost * VILLAGE_LV3_CFG.TAILOR_DISCOUNT) : st.cost;
+      ctx.fillText(eq ? '已装备' : owned ? '点击装备' : `${vCost}币`, bx + 56, 384);
     }
   } else if (def.id === 'dojo') {
     const ids = FROG_ABILITIES_CFG.ALL_IDS;
@@ -946,7 +987,7 @@ function _renderVillageModal(ctx, game, v) {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffd84d';
     ctx.font = '700 13px "Microsoft YaHei", sans-serif';
-    ctx.fillText('主角提前招募 / 被动特训 (Lv.1 +15HP · Lv.2 +30HP+专精):', 184, 322);
+    ctx.fillText('主角提前招募 / 道场特训 (Lv.1/Lv.2 专属强化，实效生效):', 184, 322);
     for (let i = 0; i < CHARACTERS.length; i++) {
       const ch = CHARACTERS[i];
       const unlockedChar = isCharacterUnlocked(game, ch.id);
@@ -971,25 +1012,31 @@ function _renderVillageModal(ctx, game, v) {
       } else {
         ctx.fillText(`特训 Lv.${pLvl}/2`, bx + 70, 372);
         ctx.fillStyle = pLvl >= 2 ? '#7dff6b' : '#ffe55c';
-        ctx.fillText(pLvl >= 2 ? '已满级' : `强化 ${CHARACTER_PASSIVE_UPGRADE_COSTS[pLvl]}币`, bx + 70, 394);
+        ctx.fillText(pLvl >= 2 ? '已满级' : `强化 ${getCharacterPassiveCost(game, ch.id)}币`, bx + 70, 394);
       }
     }
   } else if (def.id === 'supply') {
     const cur = game.save.village?.startBuff;
+    const ownedList = Array.isArray(game.save.village?.ownedStartBuffs) ? game.save.village.ownedStartBuffs : (cur ? [cur] : []);
     for (let i = 0; i < SUPPLY_BUFFS.length; i++) {
       const sb = SUPPLY_BUFFS[i];
+      const owned = ownedList.includes(sb.id);
       const bx = 195 + i * 192;
-      ctx.fillStyle = cur === sb.id ? '#24482a' : '#1e2c3a';
-      ctx.strokeStyle = cur === sb.id ? '#7dff6b' : '#ffd84d';
+      ctx.fillStyle = cur === sb.id ? '#24482a' : owned ? '#1d3242' : '#1e2c3a';
+      ctx.strokeStyle = cur === sb.id ? '#7dff6b' : owned ? '#66f0ff' : '#ffd84d';
       ctx.fillRect(bx, 205, 178, 85);
       ctx.strokeRect(bx, 205, 178, 85);
       ctx.fillStyle = '#fff';
       ctx.font = '700 15px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(sb.name, bx + 89, 240);
-      ctx.fillStyle = '#ffe55c';
-      ctx.fillText(cur === sb.id ? '已装备' : `${sb.cost} 蝌蚪币`, bx + 89, 268);
+      ctx.fillStyle = cur === sb.id ? '#7dff6b' : owned ? '#9be8ff' : '#ffe55c';
+      ctx.fillText(cur === sb.id ? '已装备' : owned ? '已解锁 · 切换' : `${sb.cost} 蝌蚪币`, bx + 89, 268);
     }
+    ctx.fillStyle = '#9bb6cc';
+    ctx.font = '700 12px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('永久解锁后可免费切换；仅在战役/每日生效（不带入街机与 Boss 连战）', 480, 326);
   } else if (def.id === 'radio') {
     const dailyCfg = getDailyChallengeConfig(new Date());
     const stName = STAGES[dailyCfg.stageIndex]?.name || `M${dailyCfg.stageIndex + 1}`;

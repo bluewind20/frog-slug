@@ -4,7 +4,7 @@
 import { VIEW_WIDTH, GROUND_Y } from '../level.js';
 
 const SPAWN_AHEAD = 240;
-const NEAR_DIST = 520;
+const NEAR_DIST = 340; // 玩家靠近惊醒闲时小剧场距离(px)（原 520，须 >300 兼容 verify_W6_M4_skits）
 const BLAST_DIST = 120;
 
 export const SKIT_KINDS = ['campfire', 'chess', 'sleep', 'mirror', 'graze'];
@@ -111,7 +111,13 @@ export function updateIdleSkits(game, dt) {
       continue;
     }
     const inView = e.x >= game.camX && e.x <= game.camX + VIEW_WIDTH;
-    if ((inView && Math.abs(p.x - e.x) < NEAR_DIST) || e.hp < e._skitHp) interruptSkit(game, e);
+    const blockedByWall = (game.setPieces || []).some((sp) => {
+      if (sp.type !== 'wall_burst' || sp.state !== 'idle' || typeof sp.wallX !== 'number') return false;
+      const lo = Math.min(p.x, e.x);
+      const hi = Math.max(p.x, e.x);
+      return sp.wallX > lo && sp.wallX < hi;
+    });
+    if ((inView && !blockedByWall && Math.abs(p.x - e.x) < NEAR_DIST) || e.hp < e._skitHp) interruptSkit(game, e);
   }
 }
 

@@ -80,7 +80,7 @@ export function minecartIsolation(cart) {
 }
 
 // dual mode: obstacles only exist after the (effective) junction, and only on the rail that was taken
-function obstacleLive(cart, ob) {
+export function obstacleLive(cart, ob) {
   if (ob.hit) return false;
   if (!cart.dual) return true;
   if (ob.x < cart.junction + 160) return false;

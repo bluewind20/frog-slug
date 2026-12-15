@@ -201,6 +201,11 @@ body.desktop-fs #bezel-frame {
   max-height: 100vh;
   border-radius: 6px;
 }
+/* E4: 标题页隐藏无效的桌面顶栏「选关」「PAUSE」按钮 */
+body.in-title:not(.is-touch) #btn-stages,
+body.in-title:not(.is-touch) #btn-pause {
+  display: none;
+}
 
 #crt-overlay.crt-on {
   opacity: 1;
@@ -358,6 +363,20 @@ body.is-touch #touch-controls .tbtn {
   padding: 0; -webkit-user-select: none; user-select: none;
 }
 body.is-touch #touch-controls .tbtn:active { opacity: 0.95; }
+/* E7: 未满足条件的载具/冲撞键保留占位并切为低亮虚线态（不隐藏，保持肌肉记忆与 n>=7 断言） */
+body.is-touch:not(.touch-editing) #touch-controls .tbtn.dim { opacity: 0.22; border-style: dashed; }
+#touch-stick-hint { display: none; }
+body.is-touch #touch-stick-hint.show {
+  display: flex; align-items: center; justify-content: center;
+  position: fixed; z-index: 5; pointer-events: none;
+  left: calc(env(safe-area-inset-left) + 56px);
+  bottom: calc(env(safe-area-inset-bottom) + 52px);
+  width: 92px; height: 92px; border-radius: 50%;
+  border: 2px dashed rgba(255, 242, 190, 0.55);
+  background: rgba(20, 28, 38, 0.28);
+  color: rgba(255, 242, 190, 0.92);
+  font-size: 12px; font-weight: 800; text-shadow: 0 1px 3px #000;
+}
 body.is-touch #touch-controls .tbtn.fire { width: var(--f); height: var(--f); font-size: calc(var(--f) * 0.3);
   right: var(--er); bottom: var(--eb); }
 body.is-touch #touch-controls .tbtn.jump { width: var(--j); height: var(--j); font-size: calc(var(--j) * 0.3);

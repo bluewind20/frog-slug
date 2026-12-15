@@ -51,7 +51,7 @@ export function createDefaultSave() {
     stages: {},
     unlocks: { abilities: [], characters: ['green'] },
     selectedCharacter: 'green',
-    village: { buildings: {}, weaponUpgrades: {}, cosmetics: {}, ownedCosmetics: [], charUpgrades: {}, startBuff: null },
+    village: { buildings: {}, weaponUpgrades: {}, cosmetics: {}, ownedCosmetics: [], charUpgrades: {}, startBuff: null, ownedStartBuffs: [] },
     codex: { fusions: [], enemies: [], enemyKills: {}, collectibles: [], sisterNotes: [] },
     records: { bossRushBestTime: null, endlessBestWave: 0, dailyCompleted: [], dailyBestScores: {}, arcadeBoard: [] },
     ending: null,
@@ -81,6 +81,11 @@ function mergeSave(raw) {
       cosmetics: { ...(raw.village?.cosmetics || {}) },
       ownedCosmetics: Array.isArray(raw.village?.ownedCosmetics) ? [...raw.village.ownedCosmetics] : [],
       charUpgrades: { ...(raw.village?.charUpgrades || {}) },
+      ownedStartBuffs: (() => {
+        const list = Array.isArray(raw.village?.ownedStartBuffs) ? [...raw.village.ownedStartBuffs] : [];
+        if (raw.village?.startBuff && !list.includes(raw.village.startBuff)) list.push(raw.village.startBuff);
+        return list;
+      })(),
     },
     codex: {
       ...base.codex,

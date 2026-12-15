@@ -3,6 +3,8 @@
 
 import { VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from '../constants.js';
 
+export const METEOR_SPAWN_DRIFT_X = 67; // 太空陨石水平漂移补偿(vx=-70, 飞行约0.954s落至锁环正中)
+
 // Deterministic pseudo-random hash in [0, 1)
 function hash01(n) {
   const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
@@ -884,7 +886,10 @@ export function renderDropHazardTelegraphVfx(ctx, hz, sx, time) {
   ctx.ellipse(sx, GROUND_Y - 2, innerR, innerR * 0.28, 0, 0, Math.PI * 2);
   ctx.stroke();
 
-  // 2) Ultra-subtle vertical sightline (2px feathered dashed thread — NO ugly thick red pillar!)
+  // 2) Ultra-subtle sightline (slanted for drifting space meteors, vertical for artillery/stalactites)
+  const topSx = hz.kind === 'meteor'
+    ? Math.max(20, Math.min(VIEW_WIDTH - 20, sx + METEOR_SPAWN_DRIFT_X))
+    : sx;
   const lineGrad = ctx.createLinearGradient(0, 48, 0, GROUND_Y - 6);
   lineGrad.addColorStop(0, palette.main);
   lineGrad.addColorStop(0.5, `rgba(255, 255, 255, ${0.14 + prog * 0.22})`);
@@ -894,7 +899,7 @@ export function renderDropHazardTelegraphVfx(ctx, hz, sx, time) {
   ctx.setLineDash([7, 9]);
   ctx.lineDashOffset = -time * 140;
   ctx.beginPath();
-  ctx.moveTo(sx, 54);
+  ctx.moveTo(topSx, 54);
   ctx.lineTo(sx, GROUND_Y - 6);
   ctx.stroke();
   ctx.setLineDash([]);
@@ -905,9 +910,9 @@ export function renderDropHazardTelegraphVfx(ctx, hz, sx, time) {
   ctx.strokeStyle = palette.main;
   ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.moveTo(sx, by + 16);
-  ctx.lineTo(sx - 16, by - 12);
-  ctx.lineTo(sx + 16, by - 12);
+  ctx.moveTo(topSx, by + 16);
+  ctx.lineTo(topSx - 16, by - 12);
+  ctx.lineTo(topSx + 16, by - 12);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
@@ -915,7 +920,7 @@ export function renderDropHazardTelegraphVfx(ctx, hz, sx, time) {
   ctx.fillStyle = palette.bright;
   ctx.font = '900 13px Impact, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('!', sx, by + 4);
+  ctx.fillText('!', topSx, by + 4);
 
   // Pulsing double downward chevrons below badge
   ctx.strokeStyle = palette.bright;
@@ -925,9 +930,9 @@ export function renderDropHazardTelegraphVfx(ctx, hz, sx, time) {
   for (let c = 0; c < 2; c++) {
     const cy = by + 23 + c * 7 + ((time * 40) % 7);
     ctx.beginPath();
-    ctx.moveTo(sx - 7, cy - 4);
-    ctx.lineTo(sx, cy + 2);
-    ctx.lineTo(sx + 7, cy - 4);
+    ctx.moveTo(topSx - 7, cy - 4);
+    ctx.lineTo(topSx, cy + 2);
+    ctx.lineTo(topSx + 7, cy - 4);
     ctx.stroke();
   }
 

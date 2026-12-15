@@ -2,7 +2,7 @@ import { GROUND_Y } from '../constants.js';
 
 export default {
   id: 'oasis',
-  length: 6200,
+  length: 6700,
   parTime: 150,
   slugX: 2150,
   bunkerSpawn: 'shield',
@@ -24,8 +24,8 @@ export default {
     { x: 4090, y: 215, w: 235, style: 'jade' },
     { x: 4820, y: 340, w: 190, style: 'jade' },
     { x: 4980, y: 245, w: 215, style: 'jade' },
-    { x: 5400, y: 345, w: 175, style: 'jade' },
-    { x: 5680, y: 275, w: 175, style: 'jade' },
+    { x: 5820, y: 345, w: 175, style: 'jade' },
+    { x: 6100, y: 275, w: 175, style: 'jade' },
     // W6-M8: regress-pool pedestal (must be jumped onto)
     { x: 250, y: 400, w: 100, style: 'stone', m8: true },
   ],
@@ -35,7 +35,7 @@ export default {
     { x: 2880, y: 160 },
     { x: 3940, y: 165 },
     { x: 4680, y: 165 },
-    { x: 5540, y: 175 },
+    { x: 5960, y: 175 },
   ],
   hazards: [
     { kind: 'geyser', x: 575, w: 56, phase: 0 },
@@ -56,7 +56,7 @@ export default {
     { kind: 'crate', x: 3360, y: 220, hp: 3, drop: 'WEAPON' },
     { kind: 'crate', x: 4200, y: 215, hp: 3, drop: 'WEAPON' },
     { kind: 'crate', x: 5060, y: 245, hp: 3, drop: 'OVERDRIVE' },
-    { kind: 'crate', x: 5480, y: 345, hp: 3, drop: 'MEDKIT' },
+    { kind: 'crate', x: 5900, y: 345, hp: 3, drop: 'MEDKIT' },
     { kind: 'cover_wall', x: 860, y: GROUND_Y, hp: 18, w: 46, h: 58, style: 'stone' },
     { kind: 'cover_wall', x: 1620, y: GROUND_Y, hp: 18, w: 46, h: 58, style: 'stone' },
     { kind: 'cover_wall', x: 3760, y: GROUND_Y, hp: 18, w: 46, h: 58, style: 'sandbag' },
@@ -144,7 +144,7 @@ export default {
       ],
     },
     {
-      id: 'o_boss', beat: 'boss', triggerX: 5320, lockCamX: 5320, isBossZone: true, spawns: [],
+      id: 'o_boss', beat: 'boss', triggerX: 5740, lockCamX: 5740, isBossZone: true, spawns: [],
     },
   ],
 };

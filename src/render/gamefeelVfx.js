@@ -772,8 +772,8 @@ export function renderShootReticle(ctx, x, y, time) {
   ctx.restore();
 }
 
-// Boardable vehicle: bouncing green down-arrow + minimal [E] key badge
-export function renderBoardCue(ctx, x, y, time) {
+// Boardable vehicle: bouncing green down-arrow + minimal [E] key badge (touch: '上车')
+export function renderBoardCue(ctx, x, y, time, touchMode = false) {
   const bob = Math.abs(Math.sin(time * 5)) * 7;
   const ay = y - bob;
   ctx.save();
@@ -792,19 +792,20 @@ export function renderBoardCue(ctx, x, y, time) {
   ctx.closePath();
   ctx.stroke();
   ctx.fill();
-  // [E] keycap badge
-  const bx = x + 18, by = ay - 16;
+  // [E] keycap badge (touch: '上车' capsule)
+  const bw = touchMode ? 30 : 16;
+  const bx = x + (touchMode ? 16 : 18), by = ay - 16;
   ctx.fillStyle = 'rgba(12, 20, 10, 0.82)';
   ctx.strokeStyle = '#9dff6b';
   ctx.lineWidth = 1.5;
   ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(bx, by, 16, 16, 4); else ctx.rect(bx, by, 16, 16);
+  if (ctx.roundRect) ctx.roundRect(bx, by, bw, 16, 4); else ctx.rect(bx, by, bw, 16);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = '#eaffdc';
-  ctx.font = '900 11px Consolas, monospace';
+  ctx.font = touchMode ? '900 11px "Microsoft YaHei", sans-serif' : '900 11px Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('E', bx + 8, by + 8.5);
+  ctx.fillText(touchMode ? '上车' : 'E', bx + bw / 2, by + 8.5);
   ctx.restore();
 }

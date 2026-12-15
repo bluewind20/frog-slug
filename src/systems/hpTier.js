@@ -5,6 +5,15 @@ export const HP_TIERS = Object.freeze({
   arcade: Object.freeze({ id: 'arcade', label: '街机', hearts: 1, autoAim: false, enemyBulletVisScale: 1.2 }),
 });
 
+// D6: 标准档按角色区分心数（绿3/箭毒2/牛4/树3）；玻璃大炮词条(maxHp<=55)为1心
+export const CHAR_STANDARD_HEARTS = Object.freeze({
+  green: 3,
+  red: 2,
+  bull: 4,
+  tree: 3,
+});
+export const GLASS_CANNON_MAX_HP_THRESHOLD = 55;
+
 export function getHpTierId(game) {
   const o = game?.hpTierOverride;
   if (o && HP_TIERS[o]) return o;
@@ -16,8 +25,16 @@ export function getHpTier(game) {
   return HP_TIERS[getHpTierId(game)];
 }
 
+export function getPlayerHearts(game, p) {
+  const tier = getHpTier(game);
+  if (tier.id !== 'standard') return tier.hearts;
+  if (p && p.maxHp > 0 && p.maxHp <= GLASS_CANNON_MAX_HP_THRESHOLD) return 1;
+  const cid = p?.characterId || game?.save?.selectedCharacter || 'green';
+  return CHAR_STANDARD_HEARTS[cid] || tier.hearts;
+}
+
 export function heartUnit(game, p) {
-  return ((p && p.maxHp) || 100) / getHpTier(game).hearts;
+  return ((p && p.maxHp) || 100) / getPlayerHearts(game, p);
 }
 
 // Heal by whole hearts for non-casual tiers; casual keeps raw amount.
@@ -35,7 +52,7 @@ export function healPlayer(game, p, amount) {
 export function applyHpTier(game, { fromUserToggle = false } = {}) {
   const tier = getHpTier(game);
   game.enemyBulletVisScale = tier.enemyBulletVisScale;
-  if (fromUserToggle || game.hpTierOverride) {
+  if ((fromUserToggle || game.hpTierOverride) && !game.input?.touchMode) {
     game.autoAim = tier.autoAim;
     const btn = typeof document !== 'undefined' ? document.getElementById('btn-autoaim') : null;
     if (btn) btn.textContent = game.autoAim ? '自瞄: 开' : '自瞄: 关';

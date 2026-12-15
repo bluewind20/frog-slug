@@ -122,8 +122,8 @@ export default {
       spawns: [['bunker', 5920], ['jet', 5360, 175], ['turret', 5480, 250], ['ufo', 5620, 155], ['mech', 5800]],
     },
     {
-      id: 'sk_freefall_push', beat: 'push', triggerX: 6260, lockCamX: null,
-      spawns: [['jet', 6540, 175], ['ufo', 6780, 155], ['jet', 7060, 185], ['jet', 7340, 190], ['ufo', 7520, 150]],
+      id: 'sk_freefall_push', beat: 'push', triggerX: 6000, lockCamX: null,
+      spawns: [], // 已并入自由落体第 3.5 / 7.5 / 10.5s 的屏内空降波次（mechanics/sky.js）
     },
     {
       id: 'sk_boss', beat: 'boss', triggerX: 7840, lockCamX: 7840, isBossZone: true, spawns: [],
@@ -153,6 +153,7 @@ export default {
         // two engine cores power the lock arena sk_engine_core (clearProps)
         { kind: 'engine_core', x: 5440, y: GROUND_Y, hp: 14, drop: null },
         { kind: 'engine_core', x: 5780, y: GROUND_Y, hp: 14, drop: null },
+        { kind: 'crate', x: 5920, y: GROUND_Y, hp: 3, drop: 'WEAPON' },
       ],
       pows: [
         { x: 4300, y: 360, drop: 'OVERDRIVE', quote: '笼子里闷死我了，多谢！' },
@@ -172,7 +173,7 @@ export default {
         {
           id: 'sk_engine_core', beat: 'mini', triggerX: 5040, lockCamX: 5040, clearProps: ['engine_core'],
           bannerTitle: 'ENGINE CORE!', bannerSub: '击毁两台引擎核心！',
-          spawns: [['rifle', 5420], ['rifle', 5700, GROUND_Y, 1.2], ['mech', 5860], ['shield', 5560, GROUND_Y, 2.0], ['jet', 5400, 235, 3.0], ['rifle', 5900, GROUND_Y, 4.0], ['mech', 5620, GROUND_Y, 3.5], ['rifle', 5800, GROUND_Y, 8.0], ['pyro', 5500, GROUND_Y, 12.5]],
+          spawns: [['rifle', 5420], ['rifle', 5700, GROUND_Y, 1.2], ['mech', 5860], ['shield', 5560, GROUND_Y, 2.0], ['jet', 5400, 235, 3.0], ['rifle', 5900, GROUND_Y, 4.0], ['mech', 5620, GROUND_Y, 3.5], ['rifle', 5800, GROUND_Y, 4.8], ['pyro', 5500, GROUND_Y, 6.2]],
         },
       ],
       setPieces: [],

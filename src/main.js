@@ -156,6 +156,7 @@ async function boot() {
 
   const game = new FrogSlugGame(canvas, assets, input, audio);
   window.__FROG_SLUG__ = game;
+  document.body.classList.toggle('in-title', game.state === 'title');
   game.perf = governor.stats;
   game.perfGovernor = governor;
 
@@ -426,6 +427,7 @@ async function boot() {
     let ok = false;
     try {
       game.update(dt);
+      document.body.classList.toggle('in-title', game.state === 'title');
       syncCanvasResolution();
       game.render();
       ok = true;

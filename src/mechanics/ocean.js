@@ -13,6 +13,7 @@ export const OCEAN_MECH_CFG = {
   MAX_TILT_DEG: 6.0,
   BARREL_SLIDE_ACCEL: 240,
   BARREL_BOWL_DMG: 10,
+  BARREL_BUNKER_DMG: 18, // 滚桶撞击碉堡/中 Boss 碉堡时引爆造成的伤害
   SEA_FALL_DMG: 20,
 };
 
@@ -103,10 +104,20 @@ const oceanMechanic = {
       if (pr.x < minX) { pr.x = minX; pr.vx = 0; }
       else if (pr.x > maxX) { pr.x = maxX; pr.vx = 0; }
 
-      // Bowling collision with goats when rolling
+      // Bowling collision with goats (and explosive impact against bunkers!) when rolling
       if (Math.abs(pr.vx) > 45) {
         for (let i = game.enemies.length - 1; i >= 0; i--) {
           const e = game.enemies[i];
+          if (e.type === 'bunker' && Math.abs(e.x - pr.x) < 62 && Math.abs(e.y - pr.y) < 72) {
+            pr.alive = false;
+            m.bowlingHits += 1;
+            game.particles.spawnExplosion(pr.x, pr.y - 30, 1.35);
+            game.audio?.playExplosion?.(true);
+            game.shake = Math.max(game.shake || 0, 9);
+            game._damageEnemy(e, OCEAN_MECH_CFG.BARREL_BUNKER_DMG, Math.sign(pr.vx) * 180, true, 'barrel');
+            game.particles.addPopup(e.x, e.y - 96, '滚桶爆破碉堡!', '#ff9b42', 1.25);
+            break;
+          }
           if (e.isMidBoss || e.type === 'bunker' || e.type === 'jet' || e.type === 'ufo') continue;
           if (Math.abs(e.x - pr.x) < 38 && Math.abs(e.y - pr.y) < 48) {
             m.bowlingHits += 1;

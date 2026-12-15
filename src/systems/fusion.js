@@ -1,7 +1,7 @@
 // T10: Weapon Fusion System — 4 Fusion Weapons (FS, LC, GR, HC), Fire Zones, Shock DoT & Codex Tracking
 
 import { GROUND_Y } from '../level.js';
-import { getWeaponUpgradeSpec } from './economy.js';
+import { getWeaponUpgradeLevel, getWeaponUpgradeSpec } from './economy.js';
 
 export const SLIME_CFG = Object.freeze({
   COAT_SHOTS: 12,
@@ -25,6 +25,8 @@ export const FUSION_CONSTANTS = {
   UPGRADE_AMMO_STEP: 0.3,
   FS_PELLET_COUNT: 6,
   FS_SPREAD_RAD: 0.25,
+  FS_VY_OFFSET: 20,              // 龙息霰弹平射下坠初速偏移（原 85，改善中远距落点）
+  FS_GRAVITY_AY: 180,            // 龙息霰弹重力加速度（原 360，防止下层弹丸 100px 坠地）
   FS_FIRE_ZONE_DURATION: 2.0,
   FS_FIRE_ZONE_TICK: 0.4,
   FS_FIRE_ZONE_DMG: 1,
@@ -32,11 +34,22 @@ export const FUSION_CONSTANTS = {
   LC_BEAM_LEN: 780,
   LC_MAX_REFRACT: 3,
   LC_REFRACT_RANGE: 320,
-  GR_SPLIT_DELAY: 0.4,
+  LC_ENEMY_DMG: 6.2,             // 棱镜链光主光束对敌基础伤害（原 5.5）
+  LC_BOSS_DMG: 6.8,              // 棱镜链光主光束对 Boss 基础伤害（原 6.0）
+  LC_REFRACT_ENEMY_DMG: 4.9,     // 棱镜链光折射对敌基础伤害（原 4.4）
+  LC_REFRACT_BOSS_DMG: 5.4,      // 棱镜链光折射对 Boss 基础伤害（原 4.8）
+  GR_SPLIT_DELAY: 0.4,           // 保持 0.4s 分裂延迟以兼容 verify_T10
   GR_MINI_COUNT: 6,
   HC_SHOCK_DURATION: 3.0,
   HC_ENEMY_DPS: 1.5,
   HC_BOSS_DPS: 2.5,
+  RECHARGE_RATIO: 0.5,           // 持融合枪拾取组成母枪补充弹药比例
+  RECHARGE_CAP_MULT: 1.5,        // 融合充能弹药封顶倍率
+  PROTECT_AMMO_RATIO: 0.25,      // 融合弹药高于此比例时保留融合枪、普通枪折算积分与金币
+  LV2_SPEED_MULT: 1.2,           // 双母枪任一 Lv.2 继承弹速倍率
+  LV2_RANGE_MULT: 1.2,           // 双母枪任一 Lv.2 继承射程倍率
+  LV3_DMG_MULT: 1.22,            // 双母枪任一 Lv.3 继承融合增伤倍率
+  PAIR_WEIGHT_MULT: 2.2,         // 持基础特种枪时可融合配对枪抽签权重倍率
 };
 
 export const FUSION_WEAPONS = {
@@ -166,6 +179,33 @@ export function computeFusionAmmo(fusionDef, saveData = null) {
   return Math.max(1, Math.round(sum * FUSION_CONSTANTS.AMMO_MULTIPLIER));
 }
 
+export function getFusionUpgradeTier(fusionId, saveData = null) {
+  const def = FUSION_WEAPONS[fusionId];
+  if (!def || def.isCoating || !Array.isArray(def.pair)) {
+    return { tier: 0, speedMult: 1.0, rangeMult: 1.0, dmgMult: 1.0 };
+  }
+  const [a, b] = def.pair;
+  const tier = Math.max(getWeaponUpgradeLevel(a, saveData), getWeaponUpgradeLevel(b, saveData));
+  return {
+    tier,
+    speedMult: tier >= 2 ? FUSION_CONSTANTS.LV2_SPEED_MULT : 1.0,
+    rangeMult: tier >= 2 ? FUSION_CONSTANTS.LV2_RANGE_MULT : 1.0,
+    dmgMult: tier >= 3 ? FUSION_CONSTANTS.LV3_DMG_MULT : 1.0,
+  };
+}
+
+export function getFusionPartnerWeapons(weaponKey) {
+  if (!weaponKey || isFusionWeapon(weaponKey)) return [];
+  const partners = [];
+  for (const def of Object.values(FUSION_WEAPONS)) {
+    if (def.isCoating || !Array.isArray(def.pair)) continue;
+    const [p1, p2] = def.pair;
+    if (p1 === weaponKey && !partners.includes(p2)) partners.push(p2);
+    else if (p2 === weaponKey && !partners.includes(p1)) partners.push(p1);
+  }
+  return partners;
+}
+
 export function tryWeaponFusion(game, pickedWeapon, pkX, pkY) {
   const p = game.player;
   const recipe = findFusionRecipe(p.weapon, pickedWeapon);
@@ -236,7 +276,7 @@ export function splitHiveRocket(game, bullet, bouncedOut = false) {
   for (let i = 0; i < count; i++) {
     const spread = ((i / (count - 1)) - 0.5) * 1.5;
     const ang = baseAng + spread;
-    const spd = 410 + (i % 2) * 55;
+    const spd = (410 + (i % 2) * 55) * (bullet._spdMult || 1);
     game.playerBullets.push({
       kind: 'GR_MINI',
       x: bullet.x + (bouncedOut ? Math.cos(ang) * 24 : 0),
@@ -245,9 +285,10 @@ export function splitHiveRocket(game, bullet, bouncedOut = false) {
       vy: Math.sin(ang) * spd,
       dmg: 4.5 * (bullet._dmgMult || 1),
       r: 7,
-      life: 2.0,
+      life: 2.0 * (bullet._rngMult || 1),
       homing: true,
       homingDelay: bouncedOut ? 0.28 : 0,
+      slimeCoated: Boolean(bullet.slimeCoated),
     });
   }
 }
@@ -259,12 +300,16 @@ export function applyRailShock(target, duration = FUSION_CONSTANTS.HC_SHOCK_DURA
   if (typeof target._shockSparkCd !== 'number') target._shockSparkCd = 0;
 }
 
-export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, dmgMult) {
+export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, dmgMult, slimeShot = false) {
   const def = FUSION_WEAPONS[w];
   if (!def) return false;
   const p = game.player;
   p.fireCd = def.cd * cdMult;
   p.ammo -= 1;
+  const fUp = getFusionUpgradeTier(w, game.save || game.saveSystem?.data || null);
+  const effDmgMult = dmgMult * fUp.dmgMult;
+  const spdMult = fUp.speedMult;
+  const rngMult = fUp.rangeMult;
 
   if (w === 'FS') {
     // Dragon Breath Shotgun: fan of fiery pellets + ground fire zones
@@ -276,17 +321,17 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
     for (let i = 0; i < count; i++) {
       const t = count > 1 ? (i / (count - 1)) - 0.5 : 0;
       const ang = baseAng + t * FUSION_CONSTANTS.FS_SPREAD_RAD * 2;
-      const spd = 500 + (i % 2) * 65;
+      const spd = (500 + (i % 2) * 65) * spdMult;
       game.playerBullets.push({
         kind: 'FS',
         x: muzzleX,
         y: muzzleY,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd + 85,
-        ay: 360,
-        dmg: 4.2 * dmgMult,
+        vy: Math.sin(ang) * spd + FUSION_CONSTANTS.FS_VY_OFFSET,
+        ay: FUSION_CONSTANTS.FS_GRAVITY_AY,
+        dmg: 4.2 * effDmgMult,
         r: 13,
-        life: 0.52,
+        life: 0.52 * rngMult,
         pierce: true,
         spawnsFireZone: true,
       });
@@ -299,12 +344,12 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
   if (w === 'LC') {
     // Prism Chain Laser: piercing beam + refracts up to 3 additional targets
     game.audio.playShot('L');
-    const beamLen = FUSION_CONSTANTS.LC_BEAM_LEN;
+    const beamLen = Math.round(FUSION_CONSTANTS.LC_BEAM_LEN * rngMult);
     const endX = muzzleX + dirX * beamLen;
     const endY = muzzleY + dirY * beamLen;
-    game.particles.spawnLaserBeam(muzzleX, muzzleY, endX, endY, '#5cf2ff', 15, 0.2);
+    game.particles.spawnLaserBeam(muzzleX, muzzleY, endX, endY, slimeShot ? '#9dff4a' : '#5cf2ff', 15, 0.2);
     game.particles.spawnLaserBeam(muzzleX, muzzleY, endX, endY, '#ffe96b', 6, 0.16);
-    game.particles.spawnMuzzleFlash(muzzleX, muzzleY, dirX, dirY, 22, '#ffe96b');
+    game.particles.spawnMuzzleFlash(muzzleX, muzzleY, dirX, dirY, 22, slimeShot ? '#9dff4a' : '#ffe96b');
 
     const hitLine = (tx, ty, rad) => {
       const vx = tx - muzzleX;
@@ -323,11 +368,12 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
       if (hitLine(e.x, e.y - e.h * 0.5, e.h * 0.54)) {
         hitTargets.add(e);
         if (!anchor) anchor = { x: e.x, y: e.y - e.h * 0.5 };
-        game._damageEnemy(e, 5.5 * dmgMult, dirX * 190, true, 'disintegrate');
+        if (slimeShot) applySlimeSlow(game, e);
+        game._damageEnemy(e, FUSION_CONSTANTS.LC_ENEMY_DMG * effDmgMult, dirX * 190, true, 'disintegrate');
       }
     }
     for (const prop of game.props) {
-      if (prop.alive && hitLine(prop.x, prop.y - 26, 36)) game._damageProp(prop, 5 * dmgMult);
+      if (prop.alive && hitLine(prop.x, prop.y - 26, 36)) game._damageProp(prop, 5 * effDmgMult);
     }
     for (const pow of game.pows) {
       if (pow.state === 'tied' && hitLine(pow.x, pow.y - 28, 36)) game._rescuePow(pow);
@@ -335,7 +381,7 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
     if (game.boss.active && !game.boss.dead && hitLine(game.boss.x, game.boss.y - 115, 115)) {
       hitTargets.add(game.boss);
       if (!anchor) anchor = { x: game.boss.x, y: game.boss.y - 115 };
-      game._damageBoss(6.0 * dmgMult, game.boss.x - 40, game.boss.y - 115);
+      game._damageBoss(FUSION_CONSTANTS.LC_BOSS_DMG * effDmgMult, game.boss.x - 40, game.boss.y - 115);
     }
 
     // Prism refraction: bounce up to 3 additional targets from the first hit
@@ -344,7 +390,7 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
       let curY = anchor.y;
       for (let bounce = 0; bounce < FUSION_CONSTANTS.LC_MAX_REFRACT; bounce++) {
         let best = null;
-        let bestDist = FUSION_CONSTANTS.LC_REFRACT_RANGE;
+        let bestDist = Math.round(FUSION_CONSTANTS.LC_REFRACT_RANGE * rngMult);
         for (const e of game.enemies) {
           if (hitTargets.has(e) || e.hp <= 0) continue;
           const d = Math.hypot(e.x - curX, (e.y - e.h * 0.5) - curY);
@@ -357,19 +403,20 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
           hitTargets.add(best);
           const nx = best.x;
           const ny = best.y - best.h * 0.5;
-          game.particles.spawnLaserBeam(curX, curY, nx, ny, '#72f4ff', 9, 0.22);
+          game.particles.spawnLaserBeam(curX, curY, nx, ny, slimeShot ? '#9dff4a' : '#72f4ff', 9, 0.22);
           game.particles.spawnLightningBolt(curX, curY, nx, ny, '#fff04d', 0.22);
-          game._damageEnemy(best, 4.4 * dmgMult, 120, true, 'disintegrate');
+          if (slimeShot) applySlimeSlow(game, best);
+          game._damageEnemy(best, FUSION_CONSTANTS.LC_REFRACT_ENEMY_DMG * effDmgMult, 120, true, 'disintegrate');
           curX = nx;
           curY = ny;
         } else if (game.boss.active && !game.boss.dead && !hitTargets.has(game.boss)) {
           const bx = game.boss.x;
           const by = game.boss.y - 110;
-          if (Math.hypot(bx - curX, by - curY) < FUSION_CONSTANTS.LC_REFRACT_RANGE + 60) {
+          if (Math.hypot(bx - curX, by - curY) < Math.round(FUSION_CONSTANTS.LC_REFRACT_RANGE * rngMult) + 60) {
             hitTargets.add(game.boss);
             game.particles.spawnLaserBeam(curX, curY, bx, by, '#72f4ff', 9, 0.22);
             game.particles.spawnLightningBolt(curX, curY, bx, by, '#fff04d', 0.22);
-            game._damageBoss(4.8 * dmgMult, bx, by);
+            game._damageBoss(FUSION_CONSTANTS.LC_REFRACT_BOSS_DMG * effDmgMult, bx, by);
           }
           break;
         } else {
@@ -388,14 +435,16 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
       kind: 'GR_MAIN',
       x: muzzleX,
       y: muzzleY,
-      vx: dirX * 420,
-      vy: dirY * 420,
-      ax: dirX * 320,
-      ay: dirY * 320,
-      dmg: 11 * dmgMult,
-      _dmgMult: dmgMult,
+      vx: dirX * 420 * spdMult,
+      vy: dirY * 420 * spdMult,
+      ax: dirX * 320 * spdMult,
+      ay: dirY * 320 * spdMult,
+      dmg: 11 * effDmgMult,
+      _dmgMult: effDmgMult,
+      _spdMult: spdMult,
+      _rngMult: rngMult,
       r: 12,
-      life: 1.8,
+      life: 1.8 * rngMult,
       splitTimer: FUSION_CONSTANTS.GR_SPLIT_DELAY,
       explosive: true,
     });
@@ -410,11 +459,11 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
       kind: 'HC',
       x: muzzleX,
       y: muzzleY,
-      vx: Math.cos(ang) * 1080,
-      vy: Math.sin(ang) * 1080,
-      dmg: 2.4 * dmgMult,
+      vx: Math.cos(ang) * 1080 * spdMult,
+      vy: Math.sin(ang) * 1080 * spdMult,
+      dmg: 2.4 * effDmgMult,
       r: 7,
-      life: 1.0,
+      life: 1.0 * rngMult,
       pierce: true,
       shockDuration: FUSION_CONSTANTS.HC_SHOCK_DURATION,
     });

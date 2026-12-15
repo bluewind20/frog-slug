@@ -2,6 +2,9 @@
 
 import { VIEW_WIDTH, GROUND_Y } from '../constants.js';
 import { GOAT_IDLE_CHEW_LINES } from './envNarrative.js';
+import { healPlayer } from './hpTier.js';
+
+const CHARGER_VIEW_PAD = 16; // 冲锋羊允许起冲蓄力的屏内安全边距(px)
 
 export const GOAT_CFG = {
   WINDUP_TIME: 0.6,
@@ -19,6 +22,9 @@ export const GOAT_CFG = {
   SURRENDER_CHANCE: 0.45,
   SURRENDER_GRACE_TIME: 3.0,
   MERCY_BONUS: 1000,
+  GUARD_LV3_MERCY_COINS: 5,      // 门卫亭 Lv.3 宽恕掉落 5×5 = +25 蝌蚪币
+  GUARD_LV3_MERCY_COIN_VAL: 5,
+  GUARD_LV3_MERCY_SHIELD: 30,    // 门卫亭 Lv.3 满血宽恕转化为 +30 护盾（封顶 80）
 };
 
 export const GOAT_BLEATS = [
@@ -209,8 +215,19 @@ export function updateGoatBrain(game, e, index, dt) {
       const offScreen = e.x < game.camX - 50 || e.x > game.camX + VIEW_WIDTH + 50;
       if (offScreen || e.surrenderElapsed >= GOAT_CFG.SURRENDER_GRACE_TIME) {
         game.enemies.splice(index, 1);
-        game.addScore(GOAT_CFG.MERCY_BONUS, Math.max(game.camX + 80, Math.min(game.camX + VIEW_WIDTH - 80, e.x)), e.y - 78, `仁慈 +${GOAT_CFG.MERCY_BONUS}`, '#8eff75', false);
+        const popX = Math.max(game.camX + 80, Math.min(game.camX + VIEW_WIDTH - 80, e.x));
+        game.addScore(GOAT_CFG.MERCY_BONUS, popX, e.y - 78, `仁慈 +${GOAT_CFG.MERCY_BONUS}`, '#8eff75', false);
         if (game.saveSystem) game.saveSystem.incStat('spared', 1);
+        if (Number(game.save?.village?.buildings?.guard || 1) >= 3) {
+          game.spawnTadpoleCoins?.(popX, e.y - 48, GOAT_CFG.GUARD_LV3_MERCY_COINS, GOAT_CFG.GUARD_LV3_MERCY_COIN_VAL);
+          if (p.hp >= p.maxHp - 0.5) {
+            p.shield = Math.min(80, (p.shield || 0) + GOAT_CFG.GUARD_LV3_MERCY_SHIELD);
+            game.particles?.addPopup(p.x, p.y - 96, `仁慈护盾 +${GOAT_CFG.GUARD_LV3_MERCY_SHIELD}!`, '#66f0ff', 1.0);
+          } else {
+            healPlayer(game, p, 20);
+            game.particles?.addPopup(p.x, p.y - 96, '仁慈回血 +1心!', '#7dff75', 1.0);
+          }
+        }
         return 'removed';
       }
     } else {
@@ -280,7 +297,8 @@ export function updateGoatBrain(game, e, index, dt) {
 
   if (canCharge) {
     if (!e.aiState || e.aiState === 'idle') {
-      if (dist < 560 && !(e.slimeTimer > 0)) {
+      const inView = e.x >= game.camX + CHARGER_VIEW_PAD && e.x <= game.camX + VIEW_WIDTH - CHARGER_VIEW_PAD;
+      if (dist < 560 && inView && !(e.slimeTimer > 0)) {
         e.aiState = 'windup';
         e.stateTimer = GOAT_CFG.WINDUP_TIME;
         e.facing = dx >= 0 ? 1 : -1;

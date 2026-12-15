@@ -2,7 +2,7 @@
 
 import { getDifficultyProfile } from './difficulty.js';
 
-export const WEAPON_UPGRADE_COSTS = [200, 350, 500]; // Lv0->1: 200, Lv1->2: 350, Lv2->3: 500
+export const WEAPON_UPGRADE_COSTS = [200, 260, 340]; // Lv0->1: 200(保T9), Lv1->2: 260(原350), Lv2->3: 340(原500)
 export const MAX_WEAPON_UPGRADE_LVL = 3;
 
 export const WEAPON_LV3_SPECIALS = Object.freeze({
@@ -29,7 +29,7 @@ export const CHARACTER_RECRUIT_COSTS = Object.freeze({
   tree: 400,
 });
 
-export const CHARACTER_PASSIVE_UPGRADE_COSTS = [220, 360]; // Lv0->1, Lv1->2
+export const CHARACTER_PASSIVE_UPGRADE_COSTS = [150, 250]; // Lv0->1: 150(原220), Lv1->2: 250(原360)
 
 export function getWeaponUpgradeLevel(weaponKey, saveData = null) {
   const raw = Number(saveData?.village?.weaponUpgrades?.[weaponKey] || 0);

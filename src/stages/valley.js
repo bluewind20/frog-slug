@@ -8,7 +8,7 @@ export default {
   bunkerSpawn: 'rifle',
   specialMedal: { id: 'no_vehicle', desc: '不乘坐载具通关铁角山谷' },
   weaponWeights: { H: 3, S: 3, R: 2, F: 1, L: 1, C: 1, G: 1 },
-  segment: { type: 'bridge_fall', fromX: 5450, toX: 6500 },
+  segment: { type: 'bridge_fall', fromX: 5450, toX: 6080 },
   platforms: [
     { x: 420, y: 360, w: 165, style: 'wood' },
     { x: 760, y: 315, w: 195, style: 'stone' },
@@ -158,8 +158,8 @@ export default {
       ],
     },
     {
-      id: 'v_gauntlet', beat: 'mini', route: 'A', triggerX: 5740, lockCamX: 5800,
-      spawns: [['shield', 5960], ['charger', 6120], ['bazooka', 6230, 265], ['turret', 6420], ['mech', 6540, 0, 1.2]],
+      id: 'v_gauntlet', beat: 'mini', route: 'A', triggerX: 6120, lockCamX: 5840,
+      spawns: [['shield', 6280], ['charger', 6400], ['bazooka', 6570, 355], ['turret', 6660], ['mech', 6720, 0, 1.2]],
     },
     {
       id: 'v_boss', beat: 'boss', triggerX: 7040, lockCamX: 7040, isBossZone: true, spawns: [],

@@ -94,7 +94,8 @@ export default {
           { kind: 'thorn', x: 4540, y: 40, w: 60, m8: true },
         ],
         props: [{ kind: 'baby_cage', x: 4400, y: 468, hp: 2, drop: null, m8: true }],
-        pickups: [],
+        coins: Array.from({ length: 8 }, (_, i) => ({ x: 3980 + i * 68, y: 170 + (i % 2) * 36, m8: true })),
+        pickups: [{ kind: 'WEAPON', x: 4370, y: 205, m8: true }],
         relic: { id: 'relic_form_balloon', x: 4500, y: 150 },
       },
     },
@@ -153,13 +154,13 @@ export default {
     },
     {
       id: 'c_rail_gauntlet', beat: 'push', route: 'A', triggerX: 6020, lockCamX: null,
-      spawns: [['bunker', 6920], ['mech', 6260], ['shield', 6440], ['ufo', 6580, 165], ['pyro', 6760, 0, 1.3]],
+      spawns: [['mech', 6260], ['shield', 6440], ['ufo', 6580, 165], ['pyro', 6760, 0, 1.3]],
     },
     // W6-M6 S6: symmetric small lock arenas after the cart exit (lockCamX + 960 <= mergeX 7380)
     {
       id: 'c_river_ambush', beat: 'mini', route: 'A', triggerX: 6930, lockCamX: 6420,
       bannerTitle: 'RIVERBANK AMBUSH!', bannerSub: '地下河岸伏击！',
-      spawns: [['pyro', 7060], ['rifle', 7180], ['mech', 7280], ['ufo', 7330, 170, 1.0], ['bazooka', 7340, 0, 1.5], ['rifle', 7240, 0, 0.8], ['mech', 7300, 0, 1.5]],
+      spawns: [['pyro', 7060], ['rifle', 7180], ['mech', 7280], ['ufo', 7330, 170, 1.0], ['bazooka', 7340, 0, 1.2]],
     },
     {
       id: 'c_boss', beat: 'boss', triggerX: 7440, lockCamX: 7440, isBossZone: true, spawns: [],
@@ -190,12 +191,12 @@ export default {
       acts: [
         {
           id: 'c_high_gauntlet', beat: 'push', triggerX: 6020, lockCamX: null,
-          spawns: [['bazooka', 6420, 250], ['turret', 6580, 250], ['rifle', 6700], ['rifle', 6820, 0, 1.0], ['ufo', 6760, 165, 1.3]],
+          spawns: [['jet', 6420, 200], ['ufo', 6580, 185], ['rifle', 6700], ['rifle', 6820, 0, 1.0], ['ufo', 6760, 165, 1.3]],
         },
         {
           id: 'c_high_ambush', beat: 'mini', triggerX: 7030, lockCamX: 6420,
           bannerTitle: 'VIADUCT AMBUSH!', bannerSub: '高架线伏击！',
-          spawns: [['rifle', 7120], ['rifle', 7250], ['ufo', 7330, 170, 1.0]],
+          spawns: [['rifle', 7120], ['rifle', 7250], ['ufo', 7240, 210, 0.6], ['ufo', 7330, 170, 1.0], ['jet', 7300, 185, 1.3]],
         },
       ],
       setPieces: [],

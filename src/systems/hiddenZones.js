@@ -15,6 +15,8 @@ for (const t of ['tank', 'sub', 'jet', 'grasshopper', 'strider', 'beetle', 'drag
 
 const FADE_SEC = 0.35;
 const ENTRY_RANGE = 30;
+const ICE_WALL_TOP_MARGIN = 8; // 冰墙顶部留白容差(px)，允许玩家从冰墙上方游过主线
+const CLIFF_HINT_DIST_X = 90;  // 玩家站立在 M1 高处洞口正下方显示仰望提示的水平半径(px)
 const STASH_LISTS = ['platforms', 'props', 'pows', 'hazards', 'anchors', 'pickups'];
 
 export function initHiddenZones(game) {
@@ -41,7 +43,10 @@ function findZoneAt(game) {
   for (const z of game.zoneDefs || []) {
     if (z.entry === 'pipe') {
       const grounded = p.onGround || p.y >= GROUND_Y - 6;
-      if (grounded && Math.abs(p.x - z.x) < ENTRY_RANGE && game.input?.downKey && canEnterZone(game, z)) return z;
+      if (grounded && Math.abs(p.x - z.x) < ENTRY_RANGE && game.input?.downKey) {
+        if (canEnterZone(game, z)) return z;
+        hintNeedForm(game, { ...z, hint: '需要变成小蝌蚪才能钻管道' });
+      }
     } else if (z.entry === 'ledge') {
       if (p.x < z.x || p.x > z.x + z.w || p.y > z.y + z.h) continue;
       if (canEnterZone(game, z)) return z;
@@ -109,6 +114,7 @@ function doEnter(game, zone) {
   const room = zone.room || {};
   for (const pk of room.pickups || []) {
     if (pk.kind === 'grow_bug') game.pickups.push({ kind: 'grow_bug', x: pk.x, y: pk.y, vx: 0, vy: 0, bob: 0, life: 1e9, fixed: true });
+    else if (pk.kind) game._spawnPickup?.(pk.kind, pk.x, pk.y);
   }
   for (const c of room.coins || []) {
     game.pickups.push({ kind: 'COIN', x: c.x, y: c.y, value: 10, magnet: true, vx: 0, vy: 0, bob: c.x * 0.01, life: 1e9, fixed: true });
@@ -166,7 +172,11 @@ export function updateHiddenZones(game, dt) {
     // the sealed ice wall blocks the way (coming from the left) until it is shattered
     for (const z of game.zoneDefs || []) {
       if (z.entry !== 'ice_wall' || z.opened) continue;
-      if (p.x > z.x - z.w / 2 - 16 && p.x < z.x + z.w / 2) { p.x = z.x - z.w / 2 - 16; p.vx = Math.min(0, p.vx || 0); }
+      if (p.y > z.y + ICE_WALL_TOP_MARGIN && p.x > z.x - z.w / 2 - 16 && p.x < z.x + z.w / 2) {
+        p.x = z.x - z.w / 2 - 16;
+        p.vx = Math.min(0, p.vx || 0);
+        hintNeedForm(game, { ...z, hint: '需要冰封破冰震碎冰墙' });
+      }
     }
     if (hz.cooldown > 0 || game.activeLockEncounter) return false;
     const z = findZoneAt(game);
@@ -278,7 +288,7 @@ export function renderHiddenZoneOverlay(game, ctx) {
   }
 }
 
-// W6-M7 S2b: cliff hole sprite (m7_zone_cliff_hole 128x64), centred on the entry box, mounted on the cliff face.
+// W6-M7 S2b / E8: cliff hole sprite (m7_zone_cliff_hole 128x64), rising golden motes + standing-below hint.
 function drawCliffHole(ctx, game, z) {
   const sx = Math.floor(z.x + z.w / 2 - game.camX);
   if (sx < -100 || sx > VIEW_WIDTH + 100) return;
@@ -290,6 +300,35 @@ function drawCliffHole(ctx, game, z) {
   const img = game.assets?.images?.m7_zone_cliff_hole;
   if (img) ctx.drawImage(img, sx - 64, z.y - 50, 128, 64);
   else { ctx.fillStyle = '#05030c'; ctx.fillRect(sx - 50, z.y - 40, 100, 50); }
+  // 3 gently rising golden motes to draw player eyes upward
+  const t = game.time || 0;
+  ctx.save();
+  for (let i = 0; i < 3; i++) {
+    const cyc = (t * 0.55 + i * 0.33) % 1;
+    const mx = sx - 26 + i * 26 + Math.sin(t * 2.8 + i * 2.1) * 5;
+    const my = z.y + 18 - cyc * 44;
+    ctx.globalAlpha = Math.sin(cyc * Math.PI) * 0.9;
+    ctx.fillStyle = '#ffe56b';
+    ctx.beginPath();
+    ctx.arc(mx, my, 2.5 + (i === 1 ? 0.7 : 0), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const p = game.player;
+  const cx = z.x + z.w / 2;
+  if (p && Math.abs(p.x - cx) < CLIFF_HINT_DIST_X) {
+    const inHop = Boolean(p.inSlug && game.slug?.active && game.slug.vehicleType === 'grasshopper');
+    const lbl = inHop ? '↑ 满蓄力跳入' : '↑ 高处洞口';
+    ctx.globalAlpha = 0.92;
+    ctx.font = game.input?.touchMode ? '900 15px "Microsoft YaHei", sans-serif' : '900 11px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#000';
+    ctx.strokeText(lbl, sx, z.y + 26);
+    ctx.fillStyle = '#ffe56b';
+    ctx.fillText(lbl, sx, z.y + 26);
+  }
+  ctx.restore();
 }
 
 // W6-M7 S4b: soft dune (m7_zone_soft_dune 160x40) laid on the ground over [x, x+w].

@@ -6,7 +6,7 @@ import { isTouchFont } from './fontScale.js';
 import { VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from '../level.js';
 import { renderTitleScreen, renderHud, renderOverlayScreen } from '../hud.js';
 import { renderAnchors, renderTongue } from '../systems/tongue.js';
-import { pickVehicleFrame } from '../systems/vehicles.js';
+import { pickVehicleFrame, HOP_BAR_SHOW_T, HOP_TAP_T } from '../systems/vehicles.js';
 import { renderSetPieces, drawParaSkin } from '../systems/setPieces.js';
 import { renderRouteWorld, renderRouteOverlay } from '../systems/routes.js';
 import { renderHiddenZoneWorld, renderHiddenZoneOverlay } from '../systems/hiddenZones.js';
@@ -15,10 +15,12 @@ import { getPartWorldBox, getPartAnchorWorld, BOSS_PART_CFG } from '../bosses/bo
 import { getGoatSpriteKey, renderGoatOverlays } from '../systems/goatBrain.js';
 import { skitGoatKey } from '../systems/idleSkits.js';
 import { renderFrogFaceOverlay } from '../systems/juice.js';
-import { renderFusionEffects } from '../systems/fusion.js';
+import { renderFusionEffects, findFusionRecipe } from '../systems/fusion.js';
 import { getAbilitySpriteKey, renderFrogAbilityOverlays } from '../systems/frogAbilities.js';
 import {
   getBossPhaseSpriteKey,
+  getBossWindupAnchor,
+  BOSS_CFG,
   renderBossControllerBg,
   renderBossControllerFg,
 } from '../bosses/bossController.js';
@@ -70,7 +72,10 @@ import {
   renderWaterBackVfx,
   renderWaterFrontVfx,
   getWaterPaletteName,
+  drawStarFlare,
 } from './vfxRenderer.js';
+
+const BOSS_PART_FLASH_ALPHA = 0.52; // Boss 部件受击白闪叠加强度
 
 const PLATFORM_PALETTES = {
   wood: { strut: '#59361a', deck: '#a8672b', hi: '#d69049', line: '#3a2310' },
@@ -176,12 +181,13 @@ export function renderGameWorld(game) {
   _renderKoGoats(game, ctx);
   renderTongue(ctx, game);
   _renderPlayer(game, ctx, iso);
-  _renderProjectiles(game, ctx);
-  _renderBossHazards(game, ctx);
-  _renderAimReticle(game, ctx);
+  _renderPlayerProjectiles(game, ctx);
   game.particles.render(ctx, game.camX, game.assets.images);
   if (_hasWater) renderWaterFrontVfx(ctx, game, game.waterLevelY, game.time || 0, _waterPalName);
   _renderEnvOverlay(game, ctx, iso);
+  _renderEnemyProjectiles(game, ctx);
+  _renderBossHazards(game, ctx);
+  _renderAimReticle(game, ctx);
   renderStageMechanicFg(game, ctx);
   if (!iso.hideStageGround) _renderLivingWorldProps(game, ctx, 'fg');
 
@@ -926,6 +932,24 @@ function _renderPickups(game, ctx) {
 
     ctx.save();
     renderPickupGlowVfx(ctx, sx, py, pk.kind, game.time || 0);
+    const fusionReady = Boolean(findFusionRecipe(game.player?.weapon, pk.kind));
+    if (fusionReady) {
+      const t = game.time || 0;
+      const pulse = 0.5 + 0.5 * Math.sin(t * 8);
+      const hue = (t * 180) % 360;
+      ctx.save();
+      ctx.strokeStyle = `hsl(${hue}, 95%, 68%)`;
+      ctx.lineWidth = 2.5 + pulse * 1.5;
+      ctx.beginPath();
+      ctx.arc(sx, py, 23 + pulse * 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = `hsla(${(hue + 140) % 360}, 95%, 72%, 0.7)`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(sx, py, 28 + pulse * 5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     const key = imgMap[pk.kind];
     const img = key ? game.assets.images[key] : null;
@@ -945,6 +969,17 @@ function _renderPickups(game, ctx) {
       ctx.font = '900 12px Consolas, monospace';
       ctx.textAlign = 'center';
       ctx.fillText('BOMB', sx, py + 5);
+    }
+    if (fusionReady) {
+      const touch = !!game.input?.touchMode;
+      ctx.font = touch ? '900 15px "Microsoft YaHei", sans-serif' : '900 11px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#000';
+      ctx.strokeText('⚡融合!', sx, py - 28);
+      ctx.fillStyle = '#fff57a';
+      ctx.fillText('⚡融合!', sx, py - 28);
     }
     ctx.restore();
   }
@@ -1017,13 +1052,15 @@ function _renderToadSlug(game, ctx, iso = {}) {
     }
   }
 
-  // W6-M7 S2: grasshopper charge bar + landing quake fx
+  // W6-M7 S2: grasshopper charge bar + landing quake fx (Plan A: show progress early from 0.04s)
   const hop = s.sp;
   if (hop && s.occupied) {
-    if (hop.charging) {
+    if (hop.charging || (hop.holding && hop.t >= HOP_BAR_SHOW_T)) {
       const bw = 64, bx = sx - bw / 2, by = s.y - h - 14;
+      const frac = hop.charging ? Math.max(0.12, hop.k) : 0.12 * Math.min(1, hop.t / HOP_TAP_T);
       ctx.fillStyle = 'rgba(0,0,0,0.65)'; ctx.fillRect(bx - 2, by - 2, bw + 4, 9);
-      ctx.fillStyle = hop.k >= 1 ? '#ffe14d' : '#9dff6b'; ctx.fillRect(bx, by, bw * hop.k, 5);
+      ctx.fillStyle = hop.k >= 1 ? '#ffe14d' : (hop.charging ? '#9dff6b' : '#d8ff9e');
+      ctx.fillRect(bx, by, bw * frac, 5);
     }
     if (hop.quake > 0) {
       const qimg = game.assets.images[hop.quake > 0.25 ? 'm7_fx_quake_0' : 'm7_fx_quake_1'];
@@ -1059,7 +1096,7 @@ function _renderToadSlug(game, ctx, iso = {}) {
   }
 
   if (!s.occupied && Math.abs(game.player.x - s.x) < 165) {
-    renderBoardCue(ctx, sx, s.y - h - 6, game.time || 0);
+    renderBoardCue(ctx, sx, s.y - h - 6, game.time || 0, Boolean(game.input?.touchMode));
   }
 }
 
@@ -1071,6 +1108,8 @@ const PLAYER_FA_H = 128;
 const PLAYER_FA_FOOT = 125;
 const PLAYER_FA_SCALE = 0.86;
 const PLAYER_FA_CHAR = { green: 'classic', red: 'red', bull: 'bull', tree: 'tree' };
+const LAND_ANIM_MAX_VX = 80;       // 落地水平速度低于此值才播静止缓冲蹲姿，跑跳落地直接迈腿防滑冰
+const MUZZLE_ALIGN_MIN_DOT = -0.15; // 未开火时枪口朝向与角色面向点积低于此值不画背面枪口附件
 
 function _frameReady(img) {
   return Boolean(img) && (img.naturalWidth || img.width) > 0;
@@ -1088,7 +1127,7 @@ function _pickPlayerAnimFrame(game, p, ch) {
     return null;
   }
   if (p.crouching) return null;
-  if (p.landAnim > 0) return { key: f('land', p.landAnim > 0.06 ? 0 : 1), bob: 0 };
+  if (p.landAnim > 0 && Math.abs(p.vx) < LAND_ANIM_MAX_VX) return { key: f('land', p.landAnim > 0.06 ? 0 : 1), bob: 0 };
   if (Math.abs(p.vx) > 10) {
     const i = Math.floor(p.runTimer) % 8;
     return { key: f('run', i), bob: -2.5 * (0.5 - 0.5 * Math.cos(i * Math.PI / 2)) };
@@ -1209,8 +1248,9 @@ function _renderPlayer(game, ctx, iso = {}) {
   }
   ctx.restore();
 
-  // W4-M1.3: weapon signature muzzle VFX
-  if (!p.swinging && game.state === 'playing') {
+  // W4-M1.3: weapon signature muzzle VFX (hide rear attachment when cursor is behind while not firing)
+  const muzzleForward = (p.aimX * p.facing >= MUZZLE_ALIGN_MIN_DOT) || p.fireAnim > 0 || game.input.fireHeld;
+  if (!p.swinging && game.state === 'playing' && muzzleForward) {
     const baseH = p.crouching ? 30 : 48;
     const mxs = sx + p.aimX * 42 - p.facing * kickPx;
     const mys = p.y - baseH + p.aimY * 26;
@@ -1604,6 +1644,25 @@ function _renderBossBody(game, ctx) {
   ctx.drawImage(img, -w / 2, -targetH, w, targetH);
   ctx.restore();
 
+  // B9: Brief additive white flash + star flare on damaged Boss parts (zero permanent boxes)
+  if (!b.dead && Array.isArray(b.parts)) {
+    for (const p of b.parts) {
+      if (p.broken || !(p.hitFlash > 0)) continue;
+      const r = getPartWorldBox(game, p, 0);
+      const a = getPartAnchorWorld(game, p);
+      const frac = Math.min(1, p.hitFlash / 0.1);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = BOSS_PART_FLASH_ALPHA * frac;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(r.x0 - game.camX, r.y0, r.x1 - r.x0, r.y1 - r.y0, 8);
+      ctx.fill();
+      ctx.restore();
+      drawStarFlare(ctx, a.x - game.camX, a.y, 18 * frac + 6, 4, '#ffffff', '#ffe994', 0.85 * frac, (game.time || 0) * 10);
+    }
+  }
+
   renderBossControllerFg(game, ctx);
   renderFrogFaceOverlay(ctx, game, sx);
   _renderBossDebris(game, ctx);
@@ -1613,6 +1672,16 @@ function _renderBossBody(game, ctx) {
     renderBossChargeTelegraphVfx(ctx, sx, game.time || 0);
   } else if (b.state === 'laser_windup') {
     renderBossLaserTelegraphVfx(ctx, b, sx, game.camX, game.time || 0);
+  } else if (b.state === 'attack_windup' || (b.state === 'bomb_run' && (b._bombWindup || 0) > 0)) {
+    const wa = getBossWindupAnchor(game);
+    const maxT = b.state === 'bomb_run' ? BOSS_CFG.BOMB_RUN_WINDUP_SEC : (b._windupMax || BOSS_CFG.ATTACK_WINDUP_SEC);
+    const remT = b.state === 'bomb_run' ? (b._bombWindup || 0) : Math.max(0, b.stateTimer || 0);
+    const prog = 1 - Math.max(0, Math.min(1, remT / Math.max(0.05, maxT)));
+    ctx.save();
+    ctx.translate(wa.x - game.camX, wa.y);
+    ctx.scale(1.5, 1.5);
+    renderEnemyTelegraphVfx(ctx, 0, 0, prog, true, game.time || 0);
+    ctx.restore();
   }
 }
 
@@ -1710,7 +1779,7 @@ function _renderAimReticle(game, ctx) {
   }
 }
 
-function _renderProjectiles(game, ctx) {
+function _renderPlayerProjectiles(game, ctx) {
   renderFusionEffects(game, ctx, game.assets?.images);
   const imgs = game.assets?.images || {};
   ctx.save();
@@ -1828,7 +1897,12 @@ function _renderProjectiles(game, ctx) {
     }
     ctx.restore();
   }
+  ctx.restore();
+}
 
+function _renderEnemyProjectiles(game, ctx) {
+  const imgs = game.assets?.images || {};
+  ctx.save();
   for (const b of game.enemyBullets) {
     const sx = b.x - game.camX;
     ctx.save();

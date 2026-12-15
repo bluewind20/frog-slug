@@ -147,7 +147,7 @@ export default {
     },
     {
       id: 'd_worm_gauntlet', beat: 'push', triggerX: 6220, lockCamX: null,
-      spawns: [['pyro', 6520], ['jet', 6720, 180], ['charger', 6980], ['mech', 7340], ['bazooka', 7680, 275]],
+      spawns: [['pyro', 6320, 350], ['jet', 6680, 180], ['bazooka', 6640, 285], ['ufo', 7060, 175], ['pyro', 7080, 350, 1.0], ['jet', 7340, 195, 1.4]],
     },
     {
       id: 'd_boss', beat: 'boss', triggerX: 8240, lockCamX: 8240, isBossZone: true, spawns: [],

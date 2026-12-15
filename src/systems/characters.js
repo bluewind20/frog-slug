@@ -5,6 +5,7 @@
 // - tree:  Tree Frog Feifei (hold Jump mid-air to glide vy <= 130, infinite wall cling duration)
 
 import { CHARACTER_RECRUIT_COSTS, CHARACTER_PASSIVE_UPGRADE_COSTS } from './economy.js';
+import { getHpTierId } from './hpTier.js';
 
 export const CHARACTERS = [
   {
@@ -47,7 +48,7 @@ export const CHARACTERS = [
     short: '大牛蛙',
     desc: '超宽容吞弹(1.6×)，跳得较低，高血量',
     maxHp: 125,
-    jumpMult: 0.82,
+    jumpMult: 0.87,
     tongueCatchMult: 1.6,
     mouthHoldSec: 6.0,
     poisonTongue: false,
@@ -78,10 +79,31 @@ export const CHARACTERS = [
 ];
 
 export const CHAR_POISON_CFG = {
-  DPS: 3.0,
+  DPS: 5.0,                      // 箭毒蛙剧毒基础 DPS（原 3.0）
   DURATION: 4.0,
+  EXTEND_PER_HIT: 0.3,           // 枪弹命中中毒目标延长剧毒时长(秒)
+  LV1_DPS_MULT: 1.2,             // 箭毒蛙特训 Lv.1 剧毒伤害倍率
+  LV2_DPS_MULT: 1.4,             // 箭毒蛙特训 Lv.2 剧毒伤害倍率
+  LV1_VULN_MULT: 1.15,           // 箭毒蛙特训 Lv.1 中毒目标额外易伤倍率
+  LV2_KILL_CROAK: 15,            // 箭毒蛙特训 Lv.2 毒杀回复呱鸣能量
   GLIDE_MAX_VY: 130,
 };
+
+export const DOJO_PASSIVE_CFG = Object.freeze({
+  GREEN_LV1_AMMO_MULT: 1.1,      // 绿蛙 Lv.1 武器拾取弹量倍率(+10%)
+  GREEN_LV2_START_BOMBS: 3,      // 绿蛙 Lv.2 开局额外手雷数
+  GREEN_LV2_GRENADE_MULT: 1.2,   // 绿蛙 Lv.2 手雷伤害倍率(+20%)
+  BULL_ARCADE_SHIELD: 25,        // 牛蛙街机档自带初始防弹护盾
+  BULL_LV1_SHIELD: 25,           // 牛蛙 Lv.1 开局护盾(+25，可与补给站叠加封顶 80)
+  BULL_LV1_TONGUE_CD_MULT: 0.72, // 牛蛙 Lv.1 舌头冷却倍率
+  BULL_LV2_SHIELD: 40,           // 牛蛙 Lv.2 开局护盾(+40，可与补给站叠加封顶 80)
+  BULL_LV2_SPIT_MULT: 1.3,       // 牛蛙 Lv.2 反吐弹幕伤害倍率(+30%)
+  TREE_LV1_AIR_CD_MULT: 0.88,    // 树蛙 Lv.1 空中射速提升(冷却×0.88)
+  TREE_LV2_WALL_BOOST_SEC: 1.5,  // 树蛙 Lv.2 蹬墙后增益时长(秒)
+  TREE_LV2_WALL_SPEED_MULT: 1.15,// 树蛙 Lv.2 蹬墙后移速倍率
+  TREE_LV2_WALL_CD_MULT: 0.88,   // 树蛙 Lv.2 蹬墙后射速冷却倍率
+  DOJO_LV3_DISCOUNT: 0.85,       // 训练场 Lv.3 角色特训费用折扣
+});
 
 export function getCharacterDef(charId) {
   return CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
@@ -155,6 +177,14 @@ export function recruitCharacterWithCoins(game, charId) {
   return true;
 }
 
+export function getCharacterPassiveCost(game, charId) {
+  const cur = getCharacterPassiveLevel(game, charId);
+  if (cur >= CHARACTER_PASSIVE_UPGRADE_COSTS.length) return 0;
+  const base = CHARACTER_PASSIVE_UPGRADE_COSTS[cur];
+  const dojoLv3 = Number(game?.save?.village?.buildings?.dojo || 1) >= 3;
+  return dojoLv3 ? Math.round(base * DOJO_PASSIVE_CFG.DOJO_LV3_DISCOUNT) : base;
+}
+
 export function upgradeCharacterPassive(game, charId) {
   if (!game?.save || !charId) return false;
   if (!isCharacterUnlocked(game, charId)) return false;
@@ -162,7 +192,7 @@ export function upgradeCharacterPassive(game, charId) {
   if (!game.save.village.charUpgrades) game.save.village.charUpgrades = {};
   const cur = getCharacterPassiveLevel(game, charId);
   if (cur >= CHARACTER_PASSIVE_UPGRADE_COSTS.length) return false;
-  const cost = CHARACTER_PASSIVE_UPGRADE_COSTS[cur];
+  const cost = getCharacterPassiveCost(game, charId);
   if ((game.save.coins || 0) < cost) return false;
   game.save.coins -= cost;
   game.save.village.charUpgrades[charId] = cur + 1;
@@ -183,9 +213,19 @@ export function applyCharacterStatsToPlayer(game) {
   p.hp = p.maxHp;
   p.gliding = false;
   p.extraJumpMult = (ch.id === 'tree' && uLvl >= 2) ? 1.06 : 1.0;
-  if (uLvl >= 2) {
-    if (ch.id === 'green') p.bombs = (p.bombs || 0) + 2;
-    else if (ch.id === 'bull') p.shield = Math.max(p.shield || 0, 20);
+  p.pickupAmmoMult = (ch.id === 'green' && uLvl >= 1) ? DOJO_PASSIVE_CFG.GREEN_LV1_AMMO_MULT : 1.0;
+  p.grenadeDmgMult = (ch.id === 'green' && uLvl >= 2) ? DOJO_PASSIVE_CFG.GREEN_LV2_GRENADE_MULT : 1.0;
+  p.tongueCdMult = (ch.id === 'bull' && uLvl >= 1) ? DOJO_PASSIVE_CFG.BULL_LV1_TONGUE_CD_MULT : 1.0;
+  p.spitDmgMult = (ch.id === 'bull' && uLvl >= 2) ? DOJO_PASSIVE_CFG.BULL_LV2_SPIT_MULT : 1.0;
+  p.wallKickBoostTimer = 0;
+
+  if (ch.id === 'green' && uLvl >= 2) {
+    p.bombs = (p.bombs || 0) + DOJO_PASSIVE_CFG.GREEN_LV2_START_BOMBS;
+  }
+  if (ch.id === 'bull') {
+    let bullShield = uLvl >= 2 ? DOJO_PASSIVE_CFG.BULL_LV2_SHIELD : uLvl >= 1 ? DOJO_PASSIVE_CFG.BULL_LV1_SHIELD : 0;
+    if (getHpTierId(game) === 'arcade') bullShield += DOJO_PASSIVE_CFG.BULL_ARCADE_SHIELD;
+    if (bullShield > 0) p.shield = Math.min(80, (p.shield || 0) + bullShield);
   }
   return ch;
 }
@@ -213,6 +253,8 @@ export function updateCharacterEffects(game, dt) {
     p.gliding = false;
   }
 
+  if (p.wallKickBoostTimer > 0) p.wallKickBoostTimer = Math.max(0, p.wallKickBoostTimer - dt);
+
   // Poison Dart Frog DoT tick on enemies
   for (let i = game.enemies.length - 1; i >= 0; i--) {
     const e = game.enemies[i];
@@ -221,9 +263,15 @@ export function updateCharacterEffects(game, dt) {
       e.poisonTick = (e.poisonTick || 0.5) - dt;
       if (e.poisonTick <= 0) {
         e.poisonTick = 0.5;
-        const poisonMult = (ch.id === 'red' && getCharacterPassiveLevel(game, 'red') >= 2) ? 1.3 : 1.0;
+        const rLvl = ch.id === 'red' ? getCharacterPassiveLevel(game, 'red') : 0;
+        const poisonMult = rLvl >= 2 ? CHAR_POISON_CFG.LV2_DPS_MULT : rLvl >= 1 ? CHAR_POISON_CFG.LV1_DPS_MULT : 1.0;
+        const wasAlive = e.hp > 0;
         game.particles.spawnHitSparks(e.x, e.y - (e.h || 50) * 0.5, '#c855ff', 3);
-        game._damageEnemy(e, CHAR_POISON_CFG.DPS * poisonMult * 0.5, 0, false);
+        game._damageEnemy(e, CHAR_POISON_CFG.DPS * poisonMult * 0.5, 0, false, 'poison');
+        if (wasAlive && e.hp <= 0 && rLvl >= 2) {
+          if (game.abilities) game.abilities.croakEnergy = Math.min(100, (game.abilities.croakEnergy || 0) + CHAR_POISON_CFG.LV2_KILL_CROAK);
+          game.spawnTadpoleCoins?.(e.x, e.y - 36, 1, 5);
+        }
       }
     }
   }
@@ -235,11 +283,12 @@ export function updateCharacterEffects(game, dt) {
     b.poisonTick = (b.poisonTick || 0.5) - dt;
     if (b.poisonTick <= 0) {
       b.poisonTick = 0.5;
-      const poisonMult = (ch.id === 'red' && getCharacterPassiveLevel(game, 'red') >= 2) ? 1.3 : 1.0;
+      const rLvl = ch.id === 'red' ? getCharacterPassiveLevel(game, 'red') : 0;
+      const poisonMult = rLvl >= 2 ? CHAR_POISON_CFG.LV2_DPS_MULT : rLvl >= 1 ? CHAR_POISON_CFG.LV1_DPS_MULT : 1.0;
       const tickDmg = CHAR_POISON_CFG.DPS * poisonMult * 0.5;
       game.particles.spawnHitSparks(b.x, b.y - 110, '#c855ff', 5);
       game.particles.addPopup(b.x, b.y - 150, `毒 -${tickDmg.toFixed(1)}`, '#d45cff', 0.85);
-      game._damageBoss(tickDmg, b.x, b.y - 110);
+      game._damageBoss(tickDmg, b.x, b.y - 110, { isPoisonTick: true });
     }
   }
 }

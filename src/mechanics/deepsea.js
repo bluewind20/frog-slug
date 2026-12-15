@@ -6,6 +6,7 @@
 
 import { GROUND_Y, VIEW_WIDTH, VIEW_HEIGHT } from '../constants.js';
 import { registerStageMechanic } from './index.js';
+import { hasAbility, FROG_ABILITIES_CFG } from '../systems/frogAbilities.js';
 import { renderPanoramicBackdrop } from '../render/vfxRenderer.js';
 
 export const DEEPSEA_MECH_CFG = {
@@ -15,7 +16,13 @@ export const DEEPSEA_MECH_CFG = {
   NOISE_DECAY_PER_SEC: 4.5,
   WHALE_ROLL_SEC: 3.0,
   WHALE_ROLL_DEG: 8.5,
+  WHALE_ROLL_STUN_SEC: 2.0, // 巨鲸翻身震晕普通小怪时长(秒)
+  WHALE_ROLL_COINS: 3,      // 巨鲸翻身震落金币数量
   INK_BLIND_SEC: 10.0,
+  INK_DISPERSE_SEC: 1.5,    // 舌击/音爆主动吹散墨汁缩短时长(秒)
+  INK_DISPERSE_CD: 1.2,     // 主动吹散墨汁冷却时间(秒)
+  INK_HUD_Y: 88, // 墨汁倒计时条默认 Y 坐标
+  INK_HUD_BANNER_Y: 110, // 非大横幅提示活跃时的倒计时条避让 Y 坐标
 };
 
 const deepseaMechanic = {
@@ -34,6 +41,7 @@ const deepseaMechanic = {
       inkTriggered: false,
       inkBlindTimer: 0,
       inkMaskActive: false,
+      inkDisperseCd: 0,
       addNoise(amount) {
         if (m.whaleRollTimer > 0) return;
         m.whaleNoise = Math.min(DEEPSEA_MECH_CFG.NOISE_MAX, m.whaleNoise + amount);
@@ -43,7 +51,15 @@ const deepseaMechanic = {
           m.whaleRollDir = -m.whaleRollDir;
           game.shake = Math.max(game.shake, 13);
           game.audio.playBossWarning();
-          game.showBanner('巨鲸被吵醒翻身!', '抓紧舌钩稳住身形!', '#55e8ff', 2.2, 'warn');
+          game.showBanner('巨鲸被吵醒翻身!', '抓紧舌钩稳住身形，乘机收割晕眩山羊!', '#55e8ff', 2.2, 'warn');
+          for (const e of game.enemies || []) {
+            if (e.isMidBoss || e.type === 'bunker') continue;
+            e.stunTimer = Math.max(e.stunTimer || 0, DEEPSEA_MECH_CFG.WHALE_ROLL_STUN_SEC);
+            game.particles?.spawnHitSparks?.(e.x, e.y - (e.h || 56) * 0.5, '#7bf5ff', 5);
+          }
+          if (game.player) {
+            game.spawnTadpoleCoins?.(game.player.x + 80, GROUND_Y - 120, DEEPSEA_MECH_CFG.WHALE_ROLL_COINS, 10);
+          }
         }
       },
       triggerInkBlind(duration = DEEPSEA_MECH_CFG.INK_BLIND_SEC) {
@@ -51,10 +67,23 @@ const deepseaMechanic = {
         m.inkBlindTimer = duration;
         m.inkMaskActive = true;
         game.audio.playExplosion(false);
-        game.showBanner('章鱼墨汁喷射!', '紧盯发光眼点盲打反击!', '#b888ff', 2.2, 'warn');
+        game.showBanner('章鱼墨汁喷射!', '紧盯发光眼点盲打，舌击/呱鸣可吹散墨汁!', '#b888ff', 2.2, 'warn');
+      },
+      disperseInk() {
+        if (!m.inkMaskActive || m.inkBlindTimer <= 0 || m.inkDisperseCd > 0) return false;
+        m.inkDisperseCd = DEEPSEA_MECH_CFG.INK_DISPERSE_CD;
+        m.inkBlindTimer = Math.max(0, m.inkBlindTimer - DEEPSEA_MECH_CFG.INK_DISPERSE_SEC);
+        m.inkMaskActive = m.inkBlindTimer > 0;
+        if (game.player) {
+          game.particles?.spawnBubble?.(game.player.x, game.player.y - 44, 10);
+          game.particles?.addPopup?.(game.player.x, game.player.y - 92, '吹散墨汁!', '#9ef5ff', 1.15);
+        }
+        game.audio?.playSplash?.(false);
+        return true;
       },
     };
     game.mechanic = m;
+    game.disperseInk = m.disperseInk;
   },
 
   onUpdate(game, dt) {
@@ -76,9 +105,10 @@ const deepseaMechanic = {
     if (m.whaleRollTimer > 0) {
       m.whaleRollTimer = Math.max(0, m.whaleRollTimer - dt);
       game.shake = Math.max(game.shake, 4);
-      // Slide entities gently during whale roll unless swinging
+      // Slide entities gently during whale roll unless swinging (water_master halves surge push)
       if (!p.swinging && !p.inSlug) {
-        p.x += m.whaleRollDir * 68 * dt;
+        const surgeMult = hasAbility(game, 'water_master') ? FROG_ABILITIES_CFG.WATER_MASTER_SURGE_MULT : 1.0;
+        p.x += m.whaleRollDir * 68 * surgeMult * dt;
       }
       for (const e of game.enemies) {
         if (!e.isMidBoss && e.type !== 'bunker') {
@@ -93,6 +123,7 @@ const deepseaMechanic = {
     if (!m.inkTriggered && !game.activeLockEncounter && p.x >= m.inkFromX && p.x <= m.inkToX) {
       m.triggerInkBlind(DEEPSEA_MECH_CFG.INK_BLIND_SEC);
     }
+    if (m.inkDisperseCd > 0) m.inkDisperseCd = Math.max(0, m.inkDisperseCd - dt);
     if (m.inkBlindTimer > 0) {
       m.inkBlindTimer = Math.max(0, m.inkBlindTimer - dt);
       m.inkMaskActive = m.inkBlindTimer > 0;
@@ -190,15 +221,50 @@ const deepseaMechanic = {
         ctx.arc(ex + 6, ey, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
-      // Enemy bullets glow faintly so tongue swallow still works!
-      for (const b of game.enemyBullets) {
-        const bx = b.x - game.camX;
-        ctx.fillStyle = '#ffe55c';
-        ctx.shadowColor = '#ffe55c';
+      // Submerged sea mines pulse dark-red warning rings over the ink veil
+      const minePulse = 0.55 + 0.45 * Math.sin((game.time || 0) * 10);
+      for (const h of game.hazards || []) {
+        if (h.kind !== 'mine' || !h.alive) continue;
+        const mx = h.x - game.camX;
+        if (mx < -50 || mx > VIEW_WIDTH + 50) continue;
+        const my = h.y + Math.sin(h.bob || 0) * 18;
+        ctx.strokeStyle = `rgba(255, 56, 68, ${0.45 + minePulse * 0.45})`;
+        ctx.lineWidth = 2.4;
+        ctx.shadowBlur = 0;
+        ctx.beginPath();
+        ctx.arc(mx, my, 24 + minePulse * 5, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = minePulse > 0.65 ? '#ff3b4a' : '#991824';
+        ctx.shadowColor = '#ff3b4a';
         ctx.shadowBlur = 10;
         ctx.beginPath();
-        ctx.arc(bx, b.y, (b.r || 6) + 1, 0, Math.PI * 2);
+        ctx.arc(mx, my, 4.5, 0, Math.PI * 2);
         ctx.fill();
+      }
+      // Enemy bullets glow faintly so tongue swallow still works (defensive kind color-coding)
+      for (const b of game.enemyBullets) {
+        const bx = b.x - game.camX;
+        const br = (b.r || 6) + 1;
+        if (b.kind === 'ice') {
+          ctx.fillStyle = '#7ce8ff';
+          ctx.shadowColor = '#7ce8ff';
+          ctx.shadowBlur = 12;
+          ctx.beginPath();
+          ctx.moveTo(bx, b.y - br - 2);
+          ctx.lineTo(bx + br + 2, b.y);
+          ctx.lineTo(bx, b.y + br + 2);
+          ctx.lineTo(bx - br - 2, b.y);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          const bCol = b.kind === 'regress' ? '#8dff6b' : '#ffe55c';
+          ctx.fillStyle = bCol;
+          ctx.shadowColor = bCol;
+          ctx.shadowBlur = 10;
+          ctx.beginPath();
+          ctx.arc(bx, b.y, br, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
       ctx.shadowBlur = 0;
       ctx.restore();
@@ -209,20 +275,22 @@ const deepseaMechanic = {
     const m = game.mechanic;
     if (!m) return;
 
-    // 1. Octopus Ink Blind countdown badge — cleanly below center progress bar (y=88)
+    // 1. Octopus Ink Blind countdown badge — shifts down when slim warn banner is active
     if (m.inkMaskActive) {
+      const hasSlimBanner = Boolean(game.banner && game.banner.timer > 0 && !game.banner.major);
+      const badgeY = hasSlimBanner ? DEEPSEA_MECH_CFG.INK_HUD_BANNER_Y : DEEPSEA_MECH_CFG.INK_HUD_Y;
       ctx.save();
       ctx.fillStyle = 'rgba(18, 12, 34, 0.86)';
       ctx.strokeStyle = '#c29eff';
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.roundRect(VIEW_WIDTH / 2 - 104, 88, 208, 24, 6);
+      ctx.roundRect(VIEW_WIDTH / 2 - 104, badgeY, 208, 24, 6);
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = '#e0ccff';
       ctx.font = '700 13px "Microsoft YaHei", Consolas, monospace';
       ctx.textAlign = 'center';
-      ctx.fillText(`章鱼墨汁盲打 ${m.inkBlindTimer.toFixed(1)}s`, VIEW_WIDTH / 2, 105);
+      ctx.fillText(`章鱼墨汁盲打 ${m.inkBlindTimer.toFixed(1)}s`, VIEW_WIDTH / 2, badgeY + 17);
       ctx.restore();
     }
 

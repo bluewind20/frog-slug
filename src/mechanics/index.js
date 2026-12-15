@@ -17,6 +17,7 @@ export function getStageMechanic(stageId) {
 export function initStageMechanic(game) {
   game.mechanic = null;
   game.disperseStampede = null;
+  game.disperseInk = null;
   game.waterLevelY = null;
   const handler = REGISTRY[game.stage?.id];
   if (handler && typeof handler.onInit === 'function') {

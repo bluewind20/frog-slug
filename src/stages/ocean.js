@@ -72,6 +72,7 @@ export default {
     { id: 'oc_hull', type: 'wall_burst', skin: 'hull', triggerX: 700, wallX: 1000, count: 3, types: ['diver', 'shield', 'diver'] },
     { id: 'oc_boat', type: 'truck_drop', skin: 'boat', triggerX: 1300, stopX: 1640, count: 3, types: ['diver', 'rifle', 'shield'] },
     { id: 'oc_mast', type: 'collapse', skin: 'mast', style: 'mast', triggerX: 1880, x: 2080, count: 3, types: ['diver', 'rifle', 'diver'] },
+    { id: 'oc_storm_drop', type: 'paradrop', triggerX: 4040, count: 3, types: ['diver', 'rifle', 'diver'], spreadX: 220, route: 'A' },
   ],
   // Rhythm variation: compact rapid-boarding stage with >= 3 unlocked run-and-gun stretches!
   acts: [
@@ -92,7 +93,7 @@ export default {
       id: 'oc_midboss', beat: 'climax', triggerX: 2120, lockCamX: 2180, isMidBossZone: true,
       bannerTitle: 'MID-BOSS ALERT!!', bannerSub: '舰桥重炮塔集群火力压制！',
       spawns: [
-        { type: 'bunker', x: 2940, y: GROUND_Y, isMidBoss: true, midBossHp: 72, midBossName: '舰桥重炮塔集群', spawnType: 'diver' },
+        { type: 'bunker', x: 2940, y: GROUND_Y, isMidBoss: true, midBossHp: 56, midBossName: '舰桥重炮塔集群', spawnType: 'diver' },
         { type: 'diver', x: 2680, y: GROUND_Y, delay: 0.6 },
         { type: 'jet', x: 2780, y: 170, delay: 2.0 },
       ],

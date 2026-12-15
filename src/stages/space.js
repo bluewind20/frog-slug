@@ -2,7 +2,7 @@ import { GROUND_Y } from '../constants.js';
 
 export default {
   id: 'space',
-  length: 9800,
+  length: 10200,
   parTime: 240,
   slugX: 3120,
   bunkerSpawn: 'astro',
@@ -32,8 +32,8 @@ export default {
     { x: 7260, y: 340, w: 205, style: 'space' },
     { x: 7660, y: 235, w: 220, style: 'space' },
     { x: 8160, y: 345, w: 195, style: 'space' },
-    { x: 8900, y: 345, w: 175, style: 'space' },
-    { x: 9190, y: 265, w: 180, style: 'space' },
+    { x: 9300, y: 345, w: 175, style: 'space' },
+    { x: 9590, y: 265, w: 180, style: 'space' },
   ],
   anchors: [
     { x: 860, y: 135 },
@@ -44,7 +44,7 @@ export default {
     { x: 5860, y: 135 },
     { x: 7020, y: 140 },
     { x: 8040, y: 145 },
-    { x: 9040, y: 160 },
+    { x: 9440, y: 160 },
   ],
   hazards: [
     { kind: 'laser_gate', x: 1150, period: 3.4, phase: 0 },
@@ -65,7 +65,7 @@ export default {
     { kind: 'crate', x: 5620, y: 230, hp: 3, drop: 'MEDKIT' },
     { kind: 'crate', x: 6600, y: 220, hp: 3, drop: 'SHIELD' },
     { kind: 'crate', x: 7760, y: 235, hp: 3, drop: 'WEAPON' },
-    { kind: 'crate', x: 8980, y: 345, hp: 3, drop: 'OVERDRIVE' },
+    { kind: 'crate', x: 9380, y: 345, hp: 3, drop: 'OVERDRIVE' },
     { kind: 'cover_wall', x: 940, y: GROUND_Y, hp: 18, w: 46, h: 58, style: 'stone' },
     { kind: 'cover_wall', x: 2680, y: GROUND_Y, hp: 18, w: 46, h: 58, style: 'stone' },
     { kind: 'cover_wall', x: 4960, y: GROUND_Y, hp: 18, w: 46, h: 58, style: 'stone' },
@@ -138,7 +138,11 @@ export default {
       spawns: [['mech', 8340], ['ufo', 8520, 155], ['astro', 8620], ['mech', 8740, 0, 1.4], ['ufo', 8820, 160, 2.0]],
     },
     {
-      id: 'sp_9_emperor', beat: 'boss', triggerX: 8840, lockCamX: 8840, isBossZone: true, spawns: [],
+      id: 'space_final_rest', beat: 'rest', triggerX: 9080, lockCamX: null,
+      spawns: [], supply: ['MEDKIT', 'SHIELD'],
+    },
+    {
+      id: 'sp_9_emperor', beat: 'boss', triggerX: 9240, lockCamX: 9240, isBossZone: true, spawns: [],
     },
   ],
 };
