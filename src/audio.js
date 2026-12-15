@@ -766,8 +766,23 @@ export class ArcadeAudio {
   // ==================== W6-M10: ANNOUNCER ====================
   _stopVoice() {
     try { if (typeof speechSynthesis !== 'undefined') speechSynthesis?.cancel(); } catch (e) { /* ignore */ }
-    try { if (this._voiceSrc) this._voiceSrc.stop(); } catch (e) { /* ignore */ }
+    const src = this._voiceSrc;
+    const vg = this._voiceLineGain;
     this._voiceSrc = null;
+    this._voiceLineGain = null;
+    if (src) {
+      try {
+        if (vg && this.ctx) {
+          const t = this.ctx.currentTime;
+          vg.gain.cancelScheduledValues(t);
+          vg.gain.setValueAtTime(vg.gain.value, t);
+          vg.gain.linearRampToValueAtTime(0.0001, t + 0.012);
+          src.stop(t + 0.015);
+        } else {
+          src.stop();
+        }
+      } catch (e) { /* ignore */ }
+    }
   }
 
   _loadVoiceManifest() {
@@ -861,14 +876,19 @@ export class ArcadeAudio {
       if (this.muted) return;
       try {
         const src = ctx.createBufferSource();
+        const vg = ctx.createGain();
+        vg.gain.value = 1.0;
         src.buffer = buf;
-        src.connect(this.voiceGain);
+        src.connect(vg);
+        vg.connect(this.voiceGain);
         src.onended = () => {
-          if (this._voiceSrc === src) this._voiceSrc = null;
+          if (this._voiceSrc === src) { this._voiceSrc = null; this._voiceLineGain = null; }
           try { src.disconnect(); } catch (e) { /* ignore */ }
+          try { vg.disconnect(); } catch (e) { /* ignore */ }
           this.nodesDisconnected += 1;
         };
         this._voiceSrc = src;
+        this._voiceLineGain = vg;
         src.start();
       } catch (e) { this._voiceBad[key] = true; }
     };
