@@ -82,7 +82,7 @@ import {
   bossFireRadialRing,
 } from './bosses/bossController.js';
 import './bosses/boss5to8.js';
-import { bossHitTest } from './bosses/bossParts.js';
+import { bossHitTest, spawnBossFinaleDebris, updateBossDebris } from './bosses/bossParts.js';
 import {
   initStageMechanic,
   updateStageMechanic,
@@ -211,7 +211,17 @@ const GAMEOVER_INPUT_LOCK_SEC = 0.6;   // 战役 Game Over 结算防误触冷却
 const VICTORY_INPUT_LOCK_SEC = 0.4;    // 通关结算页防误触冷却(s)（<=0.45 兼容 verify_W6_M12_tally）
 const CHAR_LOCK_HINT_SEC = 2.6;        // 标题页仅解锁 1 名角色时的提示气泡时长(s)
 const LIVES_FLASH_SEC = 0.6;           // 掉 1 条命时 HUD LIVES 闪红放大时长(s)
-
+// P1: Boss 击杀三幕式终结演出参数（总时长复用现有 dyingTimer，不拉长结算等待）
+const BOSS_FINALE_ACT2_START = 0.85; // 剩余 dyingTimer <= 此值进入第二幕聚能白球停顿(s)
+const BOSS_FINALE_ACT3_DETONATE = 0.55; // 剩余 dyingTimer <= 此值引爆第三幕终极核爆(s)
+// P2: 杂兵死亡物理与连杀反馈参数
+const KO_PRE_FREEZE_SEC = 0.07;        // 普通肉身山羊中弹死亡前白闪停顿帧时长(s)
+const KO_BOUNCE_RESTITUTION = 0.34;    // 普通山羊砸地二次弹跳垂直衰减系数
+const KO_GROUND_BLINK_SEC = 0.35;      // 普通山羊二次落地后躺地闪烁淡出时长(s)
+const KO_HELMET_DROP_CHANCE = 0.45;    // 普通击杀额外抛出旋转头盔概率
+const RAPID_KILL_WINDOW_SEC = 0.45;    // 短时连杀判定窗口(s)
+// P3: 主角跑跳开火手感视觉参数
+const FOOTSTEP_CONTACT_FRAMES = new Set([2, 6]); // 8 帧跑动动画中脚掌触地扬尘的帧索引
 export class FrogSlugGame {
   constructor(canvas, assets, input, audio) {
     this.canvas = canvas;
@@ -639,6 +649,8 @@ export class FrogSlugGame {
     this.timer = 99;
     this.shake = 0;
     this.hitStop = 0;
+    this._rapidKills = 0;
+    this._lastKillAt = -99;
     if (this._hsInput) {
       this._hsInput.codes.clear();
       this._hsInput.mouseLeft = false;
@@ -1035,16 +1047,49 @@ export class FrogSlugGame {
     if (this.state === 'victory_seq') {
       this.boss.dyingTimer -= dt;
       this.boss.explodeTick -= dt;
-      if (this.boss.explodeTick <= 0 && this.boss.dyingTimer > 0.3) {
-        this.boss.explodeTick = 0.2;
-        // W6-S8: first blast is the huge pixel fireball, the rest are large chain blasts
-        this.boss.explodeCount = (this.boss.explodeCount || 0) + 1;
-        const firstBlast = this.boss.explodeCount === 1;
-        const ex = firstBlast ? this.boss.x : this.boss.x + (this.nextFxRandom() - 0.5) * 200;
-        const ey = firstBlast ? this.boss.y - 90 : this.boss.y - 40 - this.nextFxRandom() * 160;
-        this.particles.spawnExplosion(ex, ey, firstBlast ? 3.0 : 1.6);
+      if (this.boss.flash > 0) this.boss.flash = Math.max(0, this.boss.flash - dt);
+      updateBossDebris(this, dt); // P1: 终结残骸在 victory_seq 期间继续落地
+      if (!this.boss._dyingTotal) this.boss._dyingTotal = Math.max(1.2, this.boss.dyingTimer + dt);
+      const bfx = this.boss.x;
+      const bfy = this.boss.y;
+      if (this.boss.dyingTimer > BOSS_FINALE_ACT2_START) {
+        // 第一幕：失控加速连爆（间隔 0.24s → 0.09s）
+        const fp = Math.max(0, Math.min(1, 1 - (this.boss.dyingTimer - BOSS_FINALE_ACT2_START) / Math.max(0.2, this.boss._dyingTotal - BOSS_FINALE_ACT2_START)));
+        if (this.boss.explodeTick <= 0) {
+          this.boss.explodeTick = 0.24 - fp * 0.15;
+          this.boss.flash = 0.08; // P1: 每次小爆 Boss 本体微闪
+          // W6-S8: first blast is the huge pixel fireball, the rest are large chain blasts
+          this.boss.explodeCount = (this.boss.explodeCount || 0) + 1;
+          const firstBlast = this.boss.explodeCount === 1;
+          const ex = firstBlast ? bfx : bfx + (this.nextFxRandom() - 0.5) * 200;
+          const ey = firstBlast ? bfy - 90 : bfy - 40 - this.nextFxRandom() * 160;
+          this.particles.spawnExplosion(ex, ey, firstBlast ? 3.0 : 1.6);
+          this.particles.spawnDirectionalSparks(ex, ey, this.nextFxRandom() < 0.5 ? 1 : -1, '#ffd84d', 6);
+          this.audio.playExplosion(true);
+          this.shake = Math.max(this.shake, 8 + fp * 5);
+        }
+      } else if (this.boss.dyingTimer > BOSS_FINALE_ACT3_DETONATE) {
+        // 第二幕：核心聚能白球停顿（渲染层读取 _finaleImplode 画收缩白球）
+        this.boss._finaleImplode = Math.max(0, Math.min(1, 1 - (this.boss.dyingTimer - BOSS_FINALE_ACT3_DETONATE) / (BOSS_FINALE_ACT2_START - BOSS_FINALE_ACT3_DETONATE)));
+        if (!this.boss._finaleChargeSfx) {
+          this.boss._finaleChargeSfx = true;
+          this.audio?._playTone?.(180, 960, 0.28, 'sawtooth', 0.22);
+        }
+      } else if (!this.boss._finaleDetonated) {
+        // 第三幕：全屏白闪 + 巨型核爆 + 冲击波 + 残骸雨
+        this.boss._finaleDetonated = true;
+        this.boss._finaleImplode = 0;
+        this.enemyBullets = [];
+        if (this.juice) this.juice.screenFlash = Math.max(this.juice.screenFlash || 0, 0.18);
+        this.particles.spawnExplosion(bfx, bfy - 95, 3.8);
+        this.particles.spawnExplosion(bfx - 70, bfy - 70, 2.2);
+        this.particles.spawnExplosion(bfx + 70, bfy - 120, 2.2);
+        this.particles.spawnShockwave(bfx, bfy - 95, 220, '#fff275', 0.42);
+        this.particles.spawnShockwave(bfx, bfy - 95, 150, '#ff9d2e', 0.34);
+        spawnBossFinaleDebris(this, bfx, bfy - 95);
+        this.shake = Math.max(this.shake, 18);
         this.audio.playExplosion(true);
-        this.shake = Math.max(this.shake, 10);
+        this.particles.addPopup(bfx, bfy - 140, 'BOSS DESTROYED!', '#ffe94d', 1.35);
       }
       if (this.boss.dyingTimer <= 0) {
         for (let ci = this.pickups.length - 1; ci >= 0; ci--) {
@@ -2114,10 +2159,21 @@ export class FrogSlugGame {
 
     if (Math.abs(p.vx) > 10 && p.onGround) p.runTimer += dt * 11;
     // W4-M2: soft footsteps
-    if (!p.inSlug && p.onGround && Math.abs(p.vx) > 120 && p.stepSoundCd <= 0 && !this.stage.swimMode) {
-      p.stepSoundCd = 0.27;
-      this.audio.playFootstep();
-      this._spawnBiomeKick(p.x - p.facing * 8, 2);
+    // P3: 脚步起尘与跑动帧同步 — 8 帧跑动中第 2/6 帧脚掌触地瞬间扬尘
+    if (!p.inSlug && p.onGround && Math.abs(p.vx) > 120 && !this.stage.swimMode) {
+      const rf = Math.floor(p.runTimer) % 8;
+      if (rf !== p._lastRunDustFrame && FOOTSTEP_CONTACT_FRAMES.has(rf)) {
+        p._lastRunDustFrame = rf;
+        this._spawnBiomeKick(p.x - p.facing * 8, 2);
+        if (p.stepSoundCd <= 0) {
+          this.audio.playFootstep();
+          p.stepSoundCd = 0.22;
+        }
+      } else if (!FOOTSTEP_CONTACT_FRAMES.has(rf)) {
+        p._lastRunDustFrame = -1;
+      }
+    } else {
+      p._lastRunDustFrame = -1;
     }
 
     // Sync vehicle position
@@ -2607,6 +2663,7 @@ export class FrogSlugGame {
       this.audio.playShot('S');
       this.shake = Math.max(this.shake, 8);
       this.particles.spawnMuzzleFlash(muzzleX, muzzleY, dirX, dirY, 34);
+      this.particles.spawnCasing(p.x + p.facing * 6, p.y - baseHeight - 4, p.facing, '#ff5247'); // P3: 散弹红壳
       for (let i = 0; i < 16; i++) {
         const ang = Math.atan2(dirY, dirX) + (this.nextFxRandom() - 0.5) * 0.55;
         const spd = 260 + this.nextFxRandom() * 340;
@@ -3607,7 +3664,15 @@ export class FrogSlugGame {
       if (enemy.towerRef) enemy.towerRef.riderDefeated = true;
       playKillVfx(this, enemy.x, enemy.y - enemy.h * 0.5, enemy);
       registerKill(this);
-      this.audio.playHitImpact(isMetal ? 'metal' : 'flesh', this.scoring?.combo || 0, true);
+      // P2: 短时连杀节拍（0.45s 内连续击杀 >=3 → 音高逐级上扬 + 末杀冲击环）
+      const nowT = this.time || 0;
+      const killDt = nowT - (this._lastKillAt ?? -99);
+      this._rapidKills = (killDt >= 0 && killDt <= RAPID_KILL_WINDOW_SEC) ? Math.min(5, (this._rapidKills || 0) + 1) : 1;
+      this._lastKillAt = nowT;
+      if (this._rapidKills >= 3) {
+        this.particles.spawnImpactRing(enemy.x, enemy.y - 36, '#ffe94d', 16);
+      }
+      this.audio.playHitImpact(isMetal ? 'metal' : 'flesh', this.scoring?.combo || 0, true, this._rapidKills);
       if ((this.scoring?.combo || 0) === 10) this.triggerFanfare('streak', '10 连杀！', '#ffe94d');
       if (
         (this.scoring?.combo || 0) > 0 &&
@@ -3681,6 +3746,31 @@ export class FrogSlugGame {
         this.audio.playGoatBleat('death', this.nextFxRandom());
       }
       const koSprite = damageKind === 'flame' ? 'goatCharred' : damageKind === 'electric' ? 'goatFrizz' : 'goatKO';
+      // P2: 机械/装甲类敌人不再生成肉身山羊，改为弹地金属碎片 + 冲击环 + 电弧
+      const isPureMachine = enemy.type === 'bunker' || enemy.type === 'turret' || enemy.type === 'ufo' || enemy.type === 'mech' || enemy.type === 'jet';
+      if (isPureMachine) {
+        const shardKeys = ['fxFXDEBRIS_03', 'fxFXDEBRIS_04', 'fxFXDEBRIS_05', 'fxFXDEBRIS_06', 'fxFXDEBRIS_07', 'fxFXDEBRIS_08'];
+        const nShards = 5 + (this.nextFxRandom() < 0.5 ? 1 : 0);
+        const shardFloorY = (enemy.type === 'ufo' || enemy.type === 'jet') ? GROUND_Y - 12 : Math.min(GROUND_Y - 12, enemy.y - 12);
+        for (let si = 0; si < nShards; si++) {
+          const sa = -Math.PI * (0.12 + 0.76 * this.nextFxRandom());
+          const sp = 140 + this.nextFxRandom() * 220;
+          this.koGoats.push({
+            x: enemy.x + (this.nextFxRandom() - 0.5) * 30, y: enemy.y - 30 - this.nextFxRandom() * 30, floorY: shardFloorY,
+            style: 'metal_shard', kind: damageKind, age: 0, bounces: 0,
+            vx: Math.cos(sa) * sp, vy: Math.sin(sa) * sp - 80, rot: this.nextFxRandom() * Math.PI * 2, vrot: (this.nextFxRandom() - 0.5) * 16,
+            life: 1.6, h: 20 + this.nextFxRandom() * 14, spriteKey: shardKeys[si % shardKeys.length],
+          });
+        }
+        this.particles.spawnImpactRing(enemy.x, enemy.y - 36, '#ffae42', 18);
+        for (let bi = 0; bi < 2; bi++) {
+          const ba = this.nextFxRandom() * Math.PI * 2;
+          const bl = 40 + this.nextFxRandom() * 30;
+          this.particles.spawnLightningBolt(enemy.x, enemy.y - 40, enemy.x + Math.cos(ba) * bl, enemy.y - 40 + Math.sin(ba) * bl, '#e8fbff', 0.14);
+        }
+        return;
+      }
+      const koFloorY = (enemy.parachute || enemy.swim) ? GROUND_Y - 12 : Math.min(GROUND_Y - 12, enemy.y - 12);
       // W6-M4 S2: per-weapon death styles (plain goats only; falls back to the legacy KO if m4 art is missing)
       const m4Imgs = this.assets?.images || {};
       const plainGoat = !isMetal || enemy.type === 'shield';
@@ -3695,13 +3785,13 @@ export class FrogSlugGame {
         : null;
       if (koStyle) {
         const away = Math.sign(knockVx) || (this.player && enemy.x >= this.player.x ? 1 : -1) || 1;
-        const base = { x: enemy.x, y: enemy.y - 22, floorY: enemy.y - 12, kind: damageKind, style: koStyle, age: 0, bounces: 0 };
+        const base = { x: enemy.x, y: enemy.y - 22, floorY: koFloorY, kind: damageKind, style: koStyle, age: 0, bounces: 0 };
         if (koStyle === 'flame') {
           const dir = this.player ? (enemy.x >= this.player.x ? 1 : -1) : away;
           this.koGoats.push({ ...base, vx: dir * 140, vy: 0, rot: 0, vrot: 0, life: 3, runTime: 1.2, turnAt: 0.3 + this.nextFxRandom() * 0.6, turned: false,
             spriteKey: 'm4_goat_burn_0', depth: this._flameChainDepth || 0, spread: false, sparkT: 0 });
         } else if (koStyle === 'explosion') {
-          this.koGoats.push({ ...base, vx: knockVx + (this.nextFxRandom() - 0.5) * 80, vy: -520, rot: 0, vrot: (knockVx >= 0 ? 1 : -1) * 14, life: 4, spriteKey: 'goatKO', sliding: false });
+          this.koGoats.push({ ...base, vx: knockVx + (this.nextFxRandom() - 0.5) * 80, vy: -520, rot: 0, vrot: (knockVx >= 0 ? 1 : -1) * 14, life: 4, spriteKey: (m4Imgs.goatCharred ? 'goatCharred' : 'goatKO'), sliding: false, smokeT: 0, charred: true });
         } else if (koStyle === 'electric') {
           this.koGoats.push({ ...base, vx: 0, vy: 0, rot: 0, vrot: 0, life: 2, flashTime: 0.6, spriteKey: 'm4_goat_xray' });
         } else if (koStyle === 'riddled') {
@@ -3718,6 +3808,35 @@ export class FrogSlugGame {
             this.koGoats.push({ ...base, x: enemy.x, y: enemy.y - 70, style: 'helmet', vx: away * 60 + (this.nextFxRandom() - 0.5) * 60, vy: -480, rot: 0, vrot: away * 12, life: 3, h: 38, spriteKey: 'm4_goat_helmet', landed: false });
           }
         }
+        return;
+      }
+      if (damageKind !== 'electric') {
+        // P2: 普通肉身山羊 — 白闪停顿 → 抛飞 → 砸地弹跳 → 躺地闪烁淡出（physics 由 k.phys 标记启用，不影响旧 fall() 链）
+        const away = Math.sign(knockVx) || (this.player && enemy.x >= this.player.x ? 1 : -1) || 1;
+        if (m4Imgs.m4_goat_helmet && this.nextFxRandom() < KO_HELMET_DROP_CHANCE) {
+          this.koGoats.push({
+            x: enemy.x, y: enemy.y - 68, floorY: koFloorY,
+            style: 'helmet', age: 0, bounces: 0,
+            vx: away * 70 + (this.nextFxRandom() - 0.5) * 90,
+            vy: -420 - this.nextFxRandom() * 90,
+            rot: 0, vrot: away * 13,
+            life: 2.4, h: 36, spriteKey: 'm4_goat_helmet', landed: false,
+          });
+        }
+        // 山羊本体最后入栈（载具碾压逻辑会读取 koGoats 末项）
+        this.koGoats.push({
+          x: enemy.x, y: enemy.y - 22, floorY: koFloorY, phys: true,
+          vx: knockVx + (this.nextFxRandom() - 0.5) * 80,
+          vy: -330 - this.nextFxRandom() * 95,
+          rot: 0, vrot: away * (8 + this.nextFxRandom() * 4),
+          life: 2.2,
+          spriteKey: koSprite,
+          kind: damageKind,
+          preFreeze: KO_PRE_FREEZE_SEC,
+          bounces: 0,
+          grounded: false,
+          blinkT: 0,
+        });
         return;
       }
       this.koGoats.push({
@@ -4279,6 +4398,32 @@ export class FrogSlugGame {
     for (let i = this.koGoats.length - 1; i >= 0; i--) {
       const k = this.koGoats[i];
       if (k.style) { this._updateKoGoatStyled(k, dt); if (k.life <= 0) this.koGoats.splice(i, 1); continue; }
+      if (k.phys) {
+        // P2: 三段物理 — 受惊停顿 / 抛物线+一次弹跳 / 躺地闪烁
+        if (k.preFreeze > 0) { k.preFreeze = Math.max(0, k.preFreeze - dt); continue; }
+        if (k.grounded) {
+          k.blinkT += dt; k.life -= dt;
+          k.vx *= Math.max(0, 1 - 10 * dt); k.x += k.vx * dt;
+          if (k.life <= 0) this.koGoats.splice(i, 1);
+          continue;
+        }
+        k.life -= dt;
+        k.vy += this.gravity * 0.75 * dt;
+        k.x += k.vx * dt;
+        k.y += k.vy * dt;
+        k.rot += k.vrot * dt;
+        if (typeof k.floorY === 'number' && k.y >= k.floorY && k.vy > 0) {
+          if ((k.bounces || 0) < 1) {
+            k.y = k.floorY; k.bounces = 1; k.vy = -k.vy * KO_BOUNCE_RESTITUTION; k.vx *= 0.55; k.vrot *= 0.4;
+            this.particles.spawnDust(k.x, k.y + 22, 4);
+          } else {
+            k.y = k.floorY; k.grounded = true; k.vy = 0; k.vrot = 0; k.rot = Math.round(k.rot / Math.PI) * Math.PI; k.life = KO_GROUND_BLINK_SEC;
+            this.particles.spawnDust(k.x, k.y + 22, 3);
+          }
+        }
+        if (k.life <= 0) this.koGoats.splice(i, 1);
+        continue;
+      }
       k.life -= dt;
       k.vy += this.gravity * 0.75 * dt;
       k.x += k.vx * dt;
@@ -4329,6 +4474,11 @@ export class FrogSlugGame {
         k.x += k.vx * dt;
         return;
       }
+      if (k.charred) {
+        // P2: 焦黑山羊尾随白烟
+        k.smokeT = (k.smokeT || 0) - dt;
+        if (k.smokeT <= 0) { k.smokeT = 0.06; this.particles.spawnSmoke(k.x, k.y, false, 6); }
+      }
       k.vy += this.gravity * 0.75 * dt;
       k.x += k.vx * dt;
       k.y += k.vy * dt;
@@ -4336,6 +4486,22 @@ export class FrogSlugGame {
         k.y = k.floorY;
         if (k.bounces < 1) { k.bounces++; k.vy = -k.vy * 0.45; this.particles.spawnDust(k.x, k.y + 24, 4); }
         else { k.sliding = true; k.vy = 0; k.vrot = 0; k.rot = Math.round(k.rot / Math.PI) * Math.PI; k.life = 0.5; this.particles.spawnDust(k.x, k.y + 24, 4); }
+      }
+      return;
+    }
+    if (k.style === 'metal_shard') {
+      // P2: 金属碎片 — 重力下落，在 floorY 弹跳 1 次并溅 2 颗火花
+      k.life -= dt;
+      k.vy += this.gravity * 0.75 * dt;
+      k.x += k.vx * dt;
+      k.y += k.vy * dt;
+      k.rot += k.vrot * dt;
+      if (k.y >= k.floorY && k.vy > 0) {
+        k.y = k.floorY;
+        if (k.bounces < 1) {
+          k.bounces++; k.vy = -k.vy * 0.4; k.vx *= 0.65; k.vrot *= 0.5;
+          this.particles.spawnHitSparks(k.x, k.y, '#ffd84d', 2);
+        } else { k.vy = 0; k.vx *= Math.max(0, 1 - 8 * dt); k.vrot = 0; }
       }
       return;
     }

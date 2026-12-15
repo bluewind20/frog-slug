@@ -316,6 +316,7 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
     game.audio.playShot('S');
     game.particles.spawnMuzzleFlash(muzzleX, muzzleY, dirX, dirY, 26, '#ff7a22');
     game.particles.spawnFlamePuff(muzzleX, muzzleY, dirX * 260, dirY * 260, 18);
+    game.particles.spawnCasing(p.x + p.facing * 6, p.y - (p.crouching ? 30 : 48) - 4, p.facing, '#ff5247'); // P3: 龙息霰弹红壳
     const baseAng = Math.atan2(dirY, dirX);
     const count = FUSION_CONSTANTS.FS_PELLET_COUNT;
     for (let i = 0; i < count; i++) {
@@ -468,7 +469,7 @@ export function fireFusionWeapon(game, w, muzzleX, muzzleY, dirX, dirY, cdMult, 
       shockDuration: FUSION_CONSTANTS.HC_SHOCK_DURATION,
     });
     game.particles.spawnMuzzleFlash(muzzleX, muzzleY, dirX, dirY, 17, '#72f4ff');
-    game.particles.spawnCasing(p.x + p.facing * 8, p.y - (p.crouching ? 30 : 48) - 4, p.facing);
+    game.particles.spawnCasing(p.x + p.facing * 8, p.y - (p.crouching ? 30 : 48) - 4, p.facing, '#6bf0ff'); // P3: 磁轨青壳
     return true;
   }
 

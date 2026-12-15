@@ -27,6 +27,12 @@ export const HITSTOP_TIERS = {
   BOSS_FINAL: 0.25,
 };
 
+// P1: Boss 破甲高光镜头参数
+export const BOSS_PART_BREAK_HITSTOP_SEC = 0.08;  // 破甲顿帧时长(s)
+export const BOSS_PART_BREAK_SLOWMO_SCALE = 0.42; // 破甲轻慢动作倍率
+export const BOSS_PART_BREAK_SLOWMO_SEC = 0.22;   // 破甲轻慢动作实时间时长(s)
+export const BOSS_PART_BREAK_ZOOM = 1.045;        // 破甲瞬间微推镜头倍率
+export const BOSS_PART_BREAK_ZOOM_SEC = 0.32;     // 破甲微推镜头时长(s)
 export const GRANDPA_QUOTES = [
   '孩子，我年轻时也是陆战蛙！',
   '那头羊吃了我的假牙！',
@@ -113,6 +119,22 @@ export function triggerBossFinalHit(game) {
   }
 }
 
+export function triggerBossPartBreakJuice(game, worldX, worldY) {
+  if (!game?.juice) return;
+  game.hitStop = Math.max(game.hitStop || 0, BOSS_PART_BREAK_HITSTOP_SEC);
+  // 不覆盖已激活的更强 Boss 终结慢动作
+  if (game.juice.slowMoTimer < BOSS_PART_BREAK_SLOWMO_SEC) {
+    game.timeScale = Math.min(game.timeScale || 1.0, BOSS_PART_BREAK_SLOWMO_SCALE);
+    game.juice.slowMoTimer = BOSS_PART_BREAK_SLOWMO_SEC;
+  }
+  if (game.juice.zoomTimer < BOSS_PART_BREAK_ZOOM_SEC) {
+    game.juice.zoomTarget = BOSS_PART_BREAK_ZOOM;
+    game.juice.zoomTimer = BOSS_PART_BREAK_ZOOM_SEC;
+    game.juice.zoomFocusX = worldX - (game.camX || 0);
+    game.juice.zoomFocusY = worldY;
+  }
+  game.juice.screenFlash = Math.max(game.juice.screenFlash || 0, 0.07);
+}
 export function pickGrandpaQuote(game) {
   const idx = Math.floor(game.nextRandom() * GRANDPA_QUOTES.length);
   return GRANDPA_QUOTES[idx];

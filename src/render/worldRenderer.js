@@ -1110,6 +1110,11 @@ const PLAYER_FA_SCALE = 0.86;
 const PLAYER_FA_CHAR = { green: 'classic', red: 'red', bull: 'bull', tree: 'tree' };
 const LAND_ANIM_MAX_VX = 80;       // 落地水平速度低于此值才播静止缓冲蹲姿，跑跳落地直接迈腿防滑冰
 const MUZZLE_ALIGN_MIN_DOT = -0.15; // 未开火时枪口朝向与角色面向点积低于此值不画背面枪口附件
+// P3: 主角跑跳开火动态姿态参数（只读渲染，绝不修改物理）
+const RUN_SHOOT_TILT_UP = -0.14;    // 跑动仰射最大上仰倾角(rad)
+const RUN_SHOOT_TILT_DIAG = 0.08;   // 跑动斜射微倾角(rad)
+const AIR_RISE_VY_THRESH = -120;    // 空中上升拉伸阈值(px/s)
+const AIR_FALL_VY_THRESH = 120;     // 空中下落拉伸阈值(px/s)
 
 function _frameReady(img) {
   return Boolean(img) && (img.naturalWidth || img.width) > 0;
@@ -1233,10 +1238,28 @@ function _renderPlayer(game, ctx, iso = {}) {
   else if (!faKey && !usedCharSprite && ch.id === 'tree') ctx.filter = 'hue-rotate(24deg) saturate(1.35)';
   if (p.camouflaged) ctx.globalAlpha = 0.45;
   ctx.translate(sx, p.y + 4);
+  // P3: 空中三态动态拉伸（只读局部乘子，不改 p.squashX/Y）
+  let airSX = 1, airSY = 1, airRot = 0;
+  if (game.state === 'playing' && !p.onGround && !p.swinging && !p.form && !(p.hurtAnim > 0)) {
+    if (p.vy < AIR_RISE_VY_THRESH) { airSX = 0.92; airSY = 1.12; airRot = 0.06; }
+    else if (p.vy > AIR_FALL_VY_THRESH) { airSX = 0.95; airSY = 1.08; airRot = -0.05; }
+    else { airSX = 1.06; airSY = 0.94; airRot = 0; } // 顶点团身悬停
+  }
   // W4-M1: read-only squash & stretch (anchored at feet) + weapon kick offset
-  ctx.scale(p.facing * (p.squashX || 1), (p.squashY || 1));
+  ctx.scale(p.facing * (p.squashX || 1) * airSX, (p.squashY || 1) * airSY);
   const kickPx = (p.kickVisual || 0) * 6;
-  if (kickPx > 0.2) ctx.translate(-kickPx, 0);
+  // P3: 后坐沿反瞄准方向回缩
+  const kickX = kickPx * Math.max(0.35, Math.abs(p.aimX ?? 1));
+  const kickY = -kickPx * (p.aimY || 0) * 0.55;
+  if (kickPx > 0.2) ctx.translate(-kickX, kickY);
+  // P3: 跑动仰/斜射微倾角
+  let bodyRot = airRot;
+  if (game.state === 'playing' && faKey && p.onGround && !(p.hurtAnim > 0) && !(p.throwAnim > 0) && Math.abs(p.vx) > 10 && (p.fireAnim > 0 || game.input.fireHeld)) {
+    if (p.aimY < -0.65) bodyRot += RUN_SHOOT_TILT_UP;
+    else if (p.aimY < -0.25) bodyRot -= RUN_SHOOT_TILT_DIAG;
+    else if (p.aimY > 0.35) bodyRot += RUN_SHOOT_TILT_DIAG;
+  }
+  if (Math.abs(bodyRot) > 0.005) ctx.rotate(bodyRot);
   if (faKey) {
     // frames are 130x128 with the foot baseline at row 124 (bottom edge 125); no rotation for generated frames
     ctx.drawImage(img, -(PLAYER_FA_W * PLAYER_FA_SCALE) / 2, -PLAYER_FA_FOOT * PLAYER_FA_SCALE + faBob,
@@ -1255,6 +1278,23 @@ function _renderPlayer(game, ctx, iso = {}) {
     const mxs = sx + p.aimX * 42 - p.facing * kickPx;
     const mys = p.y - baseH + p.aimY * 26;
     renderWeaponAttachmentVfx(ctx, mxs, mys, p.aimX, p.aimY, p.facing, p.weapon, game.time || 0, p.kickVisual || 0, game.assets?.images);
+  }
+
+  // P3: 开火瞬间青蛙正面 1 帧极淡暖光（激光/电弧武器用青色；阈值 0.24 覆盖步枪 P 0.35 / 激光 L 0.40）
+  if ((p.kickVisual || 0) > 0.24 && game.state === 'playing' && !p.swinging) {
+    const coolGun = p.weapon === 'L' || p.weapon === 'LC' || p.weapon === 'C' || p.weapon === 'HC';
+    const fx = sx + p.facing * 12;
+    const fy = p.y - (p.crouching ? 34 : 52);
+    const fg = ctx.createRadialGradient(fx, fy, 0, fx, fy, 26);
+    fg.addColorStop(0, coolGun ? 'rgba(110, 245, 255, 0.24)' : 'rgba(255, 224, 130, 0.24)');
+    fg.addColorStop(1, coolGun ? 'rgba(110, 245, 255, 0)' : 'rgba(255, 224, 130, 0)');
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = fg;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   }
 
   renderFrogAbilityOverlays(game, ctx, sx);
@@ -1536,7 +1576,14 @@ function _renderDroppedProps(game, ctx) {
 
 function _renderKoGoats(game, ctx) {
   for (const k of game.koGoats) {
-    const img = game.assets.images[k.spriteKey || 'goatKO'] || game.assets.images.goatKO;
+    // P2: 躺地闪烁淡出（经典街机，仅作用于新物理山羊）
+    if (k.grounded && Math.floor((k.blinkT || 0) * 20) % 2 === 1) continue;
+    // P2: 金属碎片未就绪时不回退为肉身 goatKO
+    if (k.style === 'metal_shard' && !game.assets.images[k.spriteKey]) continue;
+    // P2: 受惊停顿帧 — 纯白剪影贴图
+    const preFrozen = k.preFreeze > 0;
+    const img = (preFrozen ? (game.assets.flash[k.spriteKey || 'goatKO'] || null) : null)
+      || game.assets.images[k.spriteKey || 'goatKO'] || game.assets.images.goatKO;
     if (!img) continue;
     const sx = Math.floor(k.x - game.camX) + (k.kind === 'electric' ? (game.nextFxRandom() - 0.5) * 8 : 0) + (k.jx || 0);
     const h = k.h || 88;
@@ -1590,6 +1637,7 @@ function _renderKoGoats(game, ctx) {
     ctx.translate(sx, k.y + (k.jy || 0));
     ctx.rotate(k.rot);
     if (flip < 0) ctx.scale(-1, 1);
+    if (preFrozen) ctx.scale(0.86, 1.16); // P2: 受惊后仰拉伸
     if (k.preDeath) {
       ctx.drawImage(img, -w / 2, 26 - h, w, h);
     } else {
@@ -1629,7 +1677,8 @@ function _renderBossBody(game, ctx) {
 
   let key = b.dead ? bc.wreckKey : getBossPhaseSpriteKey(game);
 
-  const img = (b.flash > 0 && !b.dead) ? game.assets.flash[key] : game.assets.images[key];
+  const useFlash = b.flash > 0 && (!b.dead || game.state === 'victory_seq') && game.assets.flash[key];
+  const img = useFlash ? game.assets.flash[key] : game.assets.images[key];
   if (!img) return;
 
   const targetH = bc.targetH || 240;
@@ -1666,6 +1715,7 @@ function _renderBossBody(game, ctx) {
   renderBossControllerFg(game, ctx);
   renderFrogFaceOverlay(ctx, game, sx);
   _renderBossDebris(game, ctx);
+  _renderBossFinaleOrb(game, ctx, sx);
   if (game._showBossParts) _renderBossPartsDebug(game, ctx);
 
   if (b.state === 'charge_windup') {
@@ -1685,10 +1735,45 @@ function _renderBossBody(game, ctx) {
   }
 }
 
+// P1: Boss 终结第二幕——核心聚能白球（半径 95px 向心收缩到 22px + 6 条汇聚光线）
+function _renderBossFinaleOrb(game, ctx, sx) {
+  const b = game.boss;
+  if (game.state !== 'victory_seq' || !(b._finaleImplode > 0)) return;
+  const t = Math.min(1, b._finaleImplode);
+  const e = t * t; // ease-in：越到后面收缩越快
+  const r = 95 - (95 - 22) * e;
+  const cy = b.y - 95;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(sx, cy, 0, sx, cy, r);
+  g.addColorStop(0, 'rgba(255,255,255,0.95)');
+  g.addColorStop(0.55, 'rgba(255,238,150,0.7)');
+  g.addColorStop(1, 'rgba(255,200,80,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(sx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  // 向内汇聚的光线
+  ctx.strokeStyle = '#fff6c4';
+  ctx.lineWidth = 2;
+  ctx.globalAlpha = 0.5 + 0.4 * t;
+  const spin = (game.time || 0) * 3;
+  for (let i = 0; i < 6; i++) {
+    const a = spin + (i * Math.PI * 2) / 6;
+    const r0 = r + 70 * (1 - t) + 18;
+    const r1 = r * 0.7;
+    ctx.beginPath();
+    ctx.moveTo(sx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+    ctx.lineTo(sx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 // W6-M9 S3: shards of destroyed parts. m9_debris_* art when loaded, otherwise the existing FX debris sprites.
 function _renderBossDebris(game, ctx) {
   const ds = game.boss.debris;
-  if (!Array.isArray(ds) || !ds.length || game.boss.dead) return;
+  if (!Array.isArray(ds) || !ds.length || (game.boss.dead && game.state !== 'victory_seq')) return;
   const imgs = game.assets.images;
   for (const d of ds) {
     const own = imgs[d.key];

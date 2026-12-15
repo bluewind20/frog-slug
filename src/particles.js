@@ -120,15 +120,18 @@ export class ParticleSystem {
     }
   }
 
-  spawnCasing(x, y, dir) {
+  // P3: 弹壳按武器上色（默认黄铜，散弹红 #ff5247，电弧/磁轨青 #6bf0ff）
+  spawnCasing(x, y, dir, color = '#f2c94c') {
     this.casings.push({
       x,
       y,
+      color,
+      bounces: 0,
       vx: -dir * (65 + Math.random() * 85),
       vy: -(110 + Math.random() * 90),
       rot: Math.random() * Math.PI * 2,
       vrot: (Math.random() - 0.5) * 18,
-      life: 0.75 + Math.random() * 0.35,
+      life: 1.1 + Math.random() * 0.35,
       bounced: false,
     });
   }
@@ -209,6 +212,19 @@ export class ParticleSystem {
     this.particles.push({
       type: 'ring', x, y, vx: 0, vy: 0, radius: size, color,
       life: 0.16, maxLife: 0.16, gravity: 0, fxRing: true,
+    });
+  }
+
+  // P1: 大型双层扩散冲击波环（用于 Boss 破甲 / Boss 终结核爆 / 机械爆裂）
+  spawnShockwave(x, y, maxRadius = 110, color = '#ffd84d', dur = 0.28) {
+    this.particles.push({
+      type: 'shockwave',
+      x, y, vx: 0, vy: 0,
+      radius: maxRadius,
+      color,
+      life: dur,
+      maxLife: dur,
+      gravity: 0,
     });
   }
 
@@ -404,14 +420,19 @@ export class ParticleSystem {
       c.rot += c.vrot * dt;
       if (c.y >= groundY - 2) {
         c.y = groundY - 2;
-        if (!c.bounced) {
-          c.vy = -c.vy * 0.42;
+        if ((c.bounces || 0) < 2) {
+          // P3: 允许弹跳 2 次，每次衰减 0.45
+          c.vy = -Math.abs(c.vy) * 0.45;
           c.vx *= 0.6;
+          c.vrot *= 0.5;
+          c.bounces = (c.bounces || 0) + 1;
           c.bounced = true;
         } else {
           c.vy = 0;
           c.vx *= Math.pow(0.85, dt * 60);
           c.vrot = 0;
+          // 落地停住后留存 0.35s 再淡出
+          if (!c.settled) { c.settled = true; c.life = Math.min(Math.max(c.life, 0.35), 0.55); }
         }
       }
     }
@@ -436,10 +457,14 @@ export class ParticleSystem {
       ctx.save();
       ctx.translate(sx, c.y);
       ctx.rotate(c.rot);
-      ctx.fillStyle = '#f5c749';
+      if (c.life < 0.2) ctx.globalAlpha = Math.max(0, c.life / 0.2);
+      // P3: 1px 深色描边 + 按武器弹壳色填充 + 白色高光点
+      ctx.fillStyle = '#1b140d';
+      ctx.fillRect(-4, -2.5, 8, 5);
+      ctx.fillStyle = c.color || '#f2c94c';
       ctx.fillRect(-3, -1.5, 6, 3);
-      ctx.fillStyle = '#fff3b0';
-      ctx.fillRect(-2, -1.5, 2, 1.5);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-2, -1.5, 1, 1);
       ctx.restore();
     }
 
@@ -650,6 +675,25 @@ export class ParticleSystem {
           ctx.arc(sx, p.y, p.radius * 0.42 * (1 - t), 0, Math.PI * 2);
           ctx.fill();
         }
+      } else if (p.type === 'shockwave') {
+        const t = 1 - ratio;
+        const ease = 1 - Math.pow(1 - t, 3); // cubic ease-out
+        const r = Math.max(8, p.radius * (0.12 + 0.88 * ease));
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.max(0, ratio * 0.9);
+        ctx.strokeStyle = p.color;
+        ctx.lineWidth = Math.max(1.5, 7 * ratio);
+        ctx.beginPath();
+        ctx.arc(sx, p.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        // 内圈纯白锐边
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(1, 3 * ratio);
+        ctx.beginPath();
+        ctx.arc(sx, p.y, r * 0.82, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       } else if (p.type === 'streak') {
         const sp = Math.hypot(p.vx, p.vy) || 1;
         const len = Math.min(14, sp * 0.03);

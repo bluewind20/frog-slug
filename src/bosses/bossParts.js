@@ -5,6 +5,7 @@
 
 import { getBossPhaseSpriteKey, syncBossPhase } from './bossController.js';
 import { GROUND_Y } from '../level.js';
+import { triggerBossPartBreakJuice } from '../systems/juice.js';
 
 export const BOSS_PART_CFG = {
   PART_HP_RATIO: 0.24,
@@ -12,6 +13,12 @@ export const BOSS_PART_CFG = {
   BREAK_SCORE: 1500,
   SMOKE_INTERVAL: 0.16,
 };
+
+// P1: Boss 破甲 / 终结演出参数
+const PART_BREAK_DEBRIS_KILLED = 8; // 玩家击破部位抛出的装甲碎片数（原 4）
+const PART_BREAK_DEBRIS_PHASE = 5;  // 阶段同步脱落碎片数（原 3）
+const PART_BREAK_SHOCKWAVE_R = 112; // 破甲双层冲击波最大半径(px)
+const BOSS_FINALE_DEBRIS_COUNT = 16; // Boss 终极核爆抛出的大型金属残骸数
 
 // Legacy coarse body rectangle (game.js used |dx|<125, y in [b.y-220, b.y+10]).
 const BODY_HALF_W = 125;
@@ -210,6 +217,28 @@ function spawnPartDebris(game, part, n) {
   }
 }
 
+// P1: Boss 终极核爆抛出的大型残骸（复用部件 debris 图与 FALLBACK_DEBRIS）
+export function spawnBossFinaleDebris(game, cx, cy) {
+  const b = game.boss;
+  if (!b) return;
+  if (!Array.isArray(b.debris)) b.debris = [];
+  const keys = [];
+  for (const p of (b.parts || [])) for (const k of (p.debris || [])) keys.push(k);
+  for (let i = 0; i < BOSS_FINALE_DEBRIS_COUNT; i++) {
+    const dir = i % 2 === 0 ? 1 : -1;
+    const spd = 160 + game.nextFxRandom() * 260;
+    b.debris.push({
+      key: keys.length ? keys[i % keys.length] : '',
+      fallback: FALLBACK_DEBRIS[i % FALLBACK_DEBRIS.length],
+      x: cx + (game.nextFxRandom() - 0.5) * 60, y: cy + (game.nextFxRandom() - 0.5) * 40,
+      vx: dir * spd * (0.4 + game.nextFxRandom() * 0.6), vy: -(180 + game.nextFxRandom() * 280),
+      rot: game.nextFxRandom() * Math.PI * 2, vr: (game.nextFxRandom() - 0.5) * 14,
+      h: 36 + game.nextFxRandom() * 22,
+      life: 2.2, maxLife: 2.2, bounced: false,
+    });
+  }
+}
+
 export function breakBossPart(game, partId, cause = 'debug') {
   const b = game.boss;
   const part = b?.parts?.find((p) => p.id === partId);
@@ -224,8 +253,19 @@ export function breakBossPart(game, partId, cause = 'debug') {
   const a = getPartAnchorWorld(game, part);
   game.particles.spawnExplosion(a.x, a.y, 1.35);
   game.particles.spawnHitSparks(a.x, a.y, '#ffd84d', 12);
-  spawnPartDebris(game, part, cause === 'killed' ? 4 : 3);
-  game.shake = Math.max(game.shake || 0, 8);
+  spawnPartDebris(game, part, cause === 'killed' ? PART_BREAK_DEBRIS_KILLED : PART_BREAK_DEBRIS_PHASE);
+  game.particles.spawnShockwave?.(a.x, a.y, PART_BREAK_SHOCKWAVE_R, '#ffe46b', 0.28);
+  {
+    const a0 = game.nextFxRandom() * Math.PI * 2;
+    for (let i = 0; i < 3; i++) {
+      const ang = a0 + (i * Math.PI * 2) / 3;
+      const len = 65 + game.nextFxRandom() * 30;
+      game.particles.spawnLightningBolt?.(a.x, a.y, a.x + Math.cos(ang) * len, a.y + Math.sin(ang) * len, '#9ef4ff', 0.18);
+    }
+  }
+  game.shake = Math.max(game.shake || 0, cause === 'killed' ? 11 : 8);
+  // 仅玩家击破时给高光镜头（phase/debug 不抢镜头，避免影响自动化脚本）
+  if (cause === 'killed') triggerBossPartBreakJuice(game, a.x, a.y);
   if (game.audio && typeof game.audio.playExplosion === 'function') game.audio.playExplosion(true);
 
   // Abort an in-progress telegraph/attack (including attack_windup) that belongs to this part (already fired bullets keep flying).
@@ -295,14 +335,23 @@ export function updateBossParts(game, dt) {
     if (!p.broken || b.dead) continue;
     p.smokeCd -= dt;
     if (p.smokeCd > 0) continue;
-    const st = SMOKE_STYLE[p.id] || { radius: 9, mult: 1 };
+    const st = SMOKE_STYLE[p.id] || { radius: 9, mult: 0.9, sparks: true };
     p.smokeCd = BOSS_PART_CFG.SMOKE_INTERVAL * st.mult;
     const a = getPartAnchorWorld(game, p);
     const jx = (game.nextFxRandom() - 0.5) * 16;
     game.particles.spawnSmoke(a.x + jx, a.y - 4, true, st.radius);
     if (st.fire) game.particles.spawnFlamePuff(a.x + jx * 0.5, a.y, (game.nextFxRandom() - 0.5) * 30, -40, 11);
     if (st.sparks && game.nextFxRandom() < 0.4) game.particles.spawnHitSparks(a.x, a.y, '#ffb347', 3);
+    // P1: 断口间歇漏电火花（青白）
+    if (game.nextFxRandom() < 0.35) game.particles.spawnHitSparks(a.x + jx * 0.4, a.y, '#9ef4ff', 2);
   }
+  updateBossDebris(game, dt);
+}
+
+// P1: 残骸物理（Boss 死亡 victory_seq 期间由 game.js 单独推进，终结残骸才会落地）
+export function updateBossDebris(game, dt) {
+  const b = game.boss;
+  if (!b) return;
   const ds = b.debris;
   if (Array.isArray(ds)) {
     for (let i = ds.length - 1; i >= 0; i--) {

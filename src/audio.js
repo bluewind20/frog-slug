@@ -22,6 +22,20 @@ const UNLOCK_EVENTS = ['touchend', 'pointerup', 'click', 'keydown'];
 const HIT_IMPACT_THROTTLE_MS = 45;  // 普通命中音效节流间隔(ms)
 const KILL_IMPACT_THROTTLE_MS = 25; // 击杀命中音效独立节流间隔(ms)
 const EMPTY_CLICK_THROTTLE_MS = 180; // 空弹/弹药耗尽金属咔哒声节流间隔(ms)
+// P4: BGM 立体声母带混音台与空间感参数
+const BGM_PAN_MAP = Object.freeze({
+  drums: 0.0,
+  bass: 0.0,
+  chords: -0.18,
+  lead: -0.22,
+  brass: 0.26,
+  layer: 0.14,
+});
+const BGM_REVERB_SEC = 0.42;        // 程序生成街机房混响尾音时长(s)
+const BGM_REVERB_WET = 0.15;        // 混响干湿比（克制防浑浊）
+const BGM_SIDECHAIN_DEPTH = 0.82;   // 底鼓触发时贝斯/和弦瞬时闪避到的增益（0.82 = 下压 18%）
+const BGM_SIDECHAIN_REL_SEC = 0.12; // 侧链回弹时长(s)
+const SHOT_PITCH_JITTER = 0.04;     // 枪声随机音高微抖动幅度(±4%)，消除连射机械感
 
 function canPlayOggOpus() {
   try {
@@ -577,11 +591,53 @@ export class ArcadeAudio {
     this.bgmComp.ratio.value = 5;
     this.bgmComp.attack.value = 0.004;
     this.bgmComp.release.value = 0.14;
-    this.bgmComp.connect(this.bgmGain);
+    // P4: 母带温暖 EQ（低频微抬 + 高频柔化），串在 bgmComp 与 bgmGain 之间
+    const warmLow = this.ctx.createBiquadFilter();
+    warmLow.type = 'lowshelf';
+    warmLow.frequency.value = 110;
+    warmLow.gain.value = 2.5;
+    const softHigh = this.ctx.createBiquadFilter();
+    softHigh.type = 'highshelf';
+    softHigh.frequency.value = 5200;
+    softHigh.gain.value = -2.0;
+    this.bgmComp.connect(warmLow);
+    warmLow.connect(softHigh);
+    softHigh.connect(this.bgmGain);
+    this._bgmBusNodes = [warmLow, softHigh];
+    // P4: 底鼓侧链闪避增益（bass / chords 汇入）
+    this.bgmSidechainGain = this.ctx.createGain();
+    this.bgmSidechainGain.gain.value = 1.0;
+    this.bgmSidechainGain.connect(this.bgmComp);
+    this.sidechainGain = this.bgmSidechainGain;
+    // P4: 立体声声像 — 每个轨道串联 StereoPanner（底鼓/贝斯居中，主音偏左，铜管偏右）
     for (const k of Object.keys(this.bgmTracks || {})) {
-      try { this.bgmTracks[k].disconnect(); } catch (e) { /* ignore */ }
-      this.bgmTracks[k].connect(this.bgmComp);
+      const trk = this.bgmTracks[k];
+      try { trk.disconnect(); } catch (e) { /* ignore */ }
+      let node = trk;
+      if (typeof this.ctx.createStereoPanner === 'function') {
+        const pan = this.ctx.createStereoPanner();
+        pan.pan.value = BGM_PAN_MAP[k] ?? 0;
+        trk.connect(pan);
+        node = pan;
+        this._bgmBusNodes.push(pan);
+      }
+      node.connect((k === 'bass' || k === 'chords') ? this.bgmSidechainGain : this.bgmComp);
     }
+    // P4: 程序生成街机房混响（ConvolverNode），仅桌面实时总线创建
+    this.reverbIn = this.ctx.createGain();
+    this.reverbIn.gain.value = 1.0;
+    const conv = this.ctx.createConvolver();
+    conv.buffer = this._createReverbIR(this.ctx);
+    const revHp = this.ctx.createBiquadFilter();
+    revHp.type = 'highpass';
+    revHp.frequency.value = 260;
+    const revWet = this.ctx.createGain();
+    revWet.gain.value = BGM_REVERB_WET;
+    this.reverbIn.connect(conv);
+    conv.connect(revHp);
+    revHp.connect(revWet);
+    revWet.connect(this.bgmComp);
+    this._bgmBusNodes.push(conv, revHp, revWet);
     // Warm Stereo Slapback / Arcade Hall Echo Send
     this.echoIn = this.ctx.createGain();
     this.echoIn.gain.value = 0.24;
@@ -676,6 +732,26 @@ export class ArcadeAudio {
     const data = buffer.getChannelData(0);
     for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
     return buffer;
+  }
+
+  // P4: 程序生成立体声街机房混响脉冲响应（零外部文件；实时/Offline ctx 通用）
+  _createReverbIR(ctx, dur = BGM_REVERB_SEC) {
+    const sr = ctx.sampleRate;
+    const len = Math.max(1, Math.floor(sr * dur));
+    const buf = ctx.createBuffer(2, len, sr);
+    const preDelay = Math.floor(sr * 0.006);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = buf.getChannelData(ch);
+      let y = 0;
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, 2.6);
+        const raw = (Math.random() * 2 - 1) * env;
+        y = y * 0.65 + raw * 0.35; // 一阶低通平滑，去高频毛刺
+        // 前 6ms 极短预延迟淡入，防冲刷瞬态
+        data[i] = i < preDelay ? y * (i / preDelay) * 0.25 : y;
+      }
+    }
+    return buf;
   }
 
   setMuted(muted) {
@@ -883,6 +959,7 @@ export class ArcadeAudio {
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
     const echoIn = e.echoIn;
+    const reverbIn = e.reverbIn; // P4: 混响送入点（仅桌面实时总线 / 离线渲染图存在）
     const live = !e.offline;
 
     if (patch === 'guitar') {
@@ -938,6 +1015,7 @@ export class ArcadeAudio {
         filter.connect(g);
         g.connect(dest);
         if (echoIn) g.connect(echoIn);
+        if (reverbIn) g.connect(reverbIn);
       }
 
       if (live) this._autoDisconnect(osc1, [osc1, osc2, lfo, lfoG, e.sharedShaper ? null : shaper, filter, g]);
@@ -966,6 +1044,7 @@ export class ArcadeAudio {
       filter.connect(g);
       g.connect(dest);
       if (echoIn) g.connect(echoIn);
+      if (reverbIn) g.connect(reverbIn);
       if (live) this._autoDisconnect(osc1, [osc1, osc2, filter, g]);
       osc1.start(t); osc2.start(t);
       osc1.stop(t + dur + 0.05); osc2.stop(t + dur + 0.05);
@@ -988,6 +1067,7 @@ export class ArcadeAudio {
       filter.connect(g);
       g.connect(dest);
       if (echoIn) g.connect(echoIn);
+      if (reverbIn) g.connect(reverbIn);
       if (live) this._autoDisconnect(osc1, [osc1, osc2, filter, g]);
       osc1.start(t); osc2.start(t);
       osc1.stop(t + dur + 0.05); osc2.stop(t + dur + 0.05);
@@ -1012,6 +1092,7 @@ export class ArcadeAudio {
       osc2.connect(g2); g2.connect(g);
       g.connect(dest);
       if (echoIn) g.connect(echoIn);
+      if (reverbIn) g.connect(reverbIn);
       if (live) this._autoDisconnect(osc1, [osc1, osc2, g2, g]);
       osc1.start(t); osc2.start(t);
       osc1.stop(t + dur + 0.1); osc2.stop(t + dur + 0.1);
@@ -1026,8 +1107,10 @@ export class ArcadeAudio {
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     const echoIn = e.echoIn;
+    const reverbIn = e.reverbIn; // P4
     const live = !e.offline;
     let filter = null;
+    let osc2 = null; // P4: 非 crystal 音色的微失谐第二振子
 
     if (patch === 'crystal') {
       osc.type = 'sine';
@@ -1038,24 +1121,32 @@ export class ArcadeAudio {
       osc.connect(g);
       g.connect(dest);
       if (echoIn) g.connect(echoIn);
+      if (reverbIn) g.connect(reverbIn);
     } else {
       filter = ctx.createBiquadFilter();
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(freq, t);
+      osc2 = ctx.createOscillator();
+      osc2.type = 'sawtooth';
+      osc2.frequency.setValueAtTime(freq, t);
+      osc2.detune.value = 7; // +7 cents 微失谐叠厚
       filter.type = 'lowpass';
       filter.frequency.setValueAtTime(2400, t);
       filter.frequency.exponentialRampToValueAtTime(1000, t + dur);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.11, t + 0.015);
+      g.gain.linearRampToValueAtTime(0.09, t + 0.015);
       g.gain.exponentialRampToValueAtTime(0.001, t + dur + 0.03);
       osc.connect(filter);
+      osc2.connect(filter);
       filter.connect(g);
       g.connect(dest);
       if (echoIn) g.connect(echoIn);
+      if (reverbIn) g.connect(reverbIn);
     }
-    if (live) this._autoDisconnect(osc, [osc, filter, g]);
+    if (live) this._autoDisconnect(osc, [osc, osc2, filter, g]);
     osc.start(t);
     osc.stop(t + dur + 0.15);
+    if (osc2) { osc2.start(t); osc2.stop(t + dur + 0.15); }
   }
 
   _playBass(freq, t, dur, patch = 'rock', out = null, env = null) {
@@ -1148,6 +1239,17 @@ export class ArcadeAudio {
       osc.connect(g); g.connect(dest);
       if (live) this._autoDisconnect(osc, [osc, g]);
       osc.start(t); osc.stop(t + 0.16);
+      // P4: 短促 triangle 胸腔体（110→52Hz），小喇叭也能听出鼓点
+      const thump = ctx.createOscillator();
+      const gT = ctx.createGain();
+      thump.type = 'triangle';
+      thump.frequency.setValueAtTime(110, t);
+      thump.frequency.exponentialRampToValueAtTime(52, t + 0.06);
+      gT.gain.setValueAtTime(0.28, t);
+      gT.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      thump.connect(gT); gT.connect(dest);
+      if (live) this._autoDisconnect(thump, [thump, gT]);
+      thump.start(t); thump.stop(t + 0.07);
       // Punchy beater click
       this._scheduleNoise(t, 0.018, 2200, 'bandpass', 0.18, 1.2, dest, e);
     };
@@ -1161,17 +1263,39 @@ export class ArcadeAudio {
       g.gain.setValueAtTime(0.28 * gainScale, t);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
       osc.connect(g); g.connect(dest);
+      if (e.reverbIn) g.connect(e.reverbIn); // P4: 军鼓送混响
       if (live) this._autoDisconnect(osc, [osc, g]);
       osc.start(t); osc.stop(t + 0.13);
-      this._scheduleNoise(t, 0.14, 1850, 'highpass', 0.28 * gainScale, 0.8, dest, e);
+      const sn = this._scheduleNoise(t, 0.14, 1850, 'highpass', 0.28 * gainScale, 0.8, dest, e);
+      if (e.reverbIn) sn.g.connect(e.reverbIn);
+    };
+
+    // P4: 失谐高频方波金属泛音（5230Hz + 7140Hz，高通 4800Hz），给 Crash/Open Hat 增加金属质感
+    const metalOvertones = (dur, gainVal) => {
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 4800;
+      const gM = ctx.createGain();
+      gM.gain.setValueAtTime(gainVal, t);
+      gM.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      const o1 = ctx.createOscillator();
+      const o2 = ctx.createOscillator();
+      o1.type = 'square'; o2.type = 'square';
+      o1.frequency.value = 5230; o2.frequency.value = 7140;
+      o1.connect(hp); o2.connect(hp); hp.connect(gM); gM.connect(dest);
+      if (live) this._autoDisconnect(o1, [o1, o2, hp, gM]);
+      o1.start(t); o2.start(t);
+      o1.stop(t + dur + 0.02); o2.stop(t + dur + 0.02);
     };
 
     const playHat = (open = false) => {
       this._scheduleNoise(t, open ? 0.18 : 0.038, 7200, 'highpass', open ? 0.13 : 0.095, 1.0, dest, e);
+      if (open) metalOvertones(0.16, 0.022);
     };
 
     const playCrash = () => {
       this._scheduleNoise(t, 0.52, 4600, 'highpass', 0.18, 0.7, dest, e);
+      metalOvertones(0.45, 0.032);
     };
 
     const playTom = (hi = true) => {
@@ -1272,7 +1396,19 @@ export class ArcadeAudio {
   _scheduleBgmStep(song, songIndex, st, t, stepSec, intensity, tracks, env) {
     const tr = tracks || {};
     const dCh = song.drums[st];
-    if (dCh && dCh !== '.') this._playDrum(dCh, t, tr.drums, env);
+    if (dCh && dCh !== '.') {
+      this._playDrum(dCh, t, tr.drums, env);
+      // P4: 底鼓触发侧链闪避（贝斯/和弦瞬时下压 18%，回弹时长钳在 stepSec 内防高速曲重叠）
+      const sgNode = (env || this).sidechainGain;
+      if (sgNode && (dCh === 'K' || dCh === 'B' || dCh === 'X')) {
+        const sg = sgNode.gain;
+        const rel = Math.min(BGM_SIDECHAIN_REL_SEC, Math.max(0.03, stepSec * 0.92));
+        sg.cancelScheduledValues(t);
+        sg.setValueAtTime(1.0, t);
+        sg.linearRampToValueAtTime(BGM_SIDECHAIN_DEPTH, t + 0.008);
+        sg.exponentialRampToValueAtTime(1.0, t + rel);
+      }
+    }
 
     const bList = songIndex.bass[st];
     if (bList) {
@@ -1339,14 +1475,59 @@ export class ArcadeAudio {
     const tailSamples = Math.min(loopSamples, Math.ceil(sr * tailSec));
     const totalSamples = loopSamples + tailSamples;
 
-    const offline = new OfflineCtx(1, totalSamples, sr);
+    const offline = new OfflineCtx(2, totalSamples, sr); // P4: 立体声离线渲染
     const comp = offline.createDynamicsCompressor();
     comp.threshold.value = -16;
     comp.knee.value = 18;
     comp.ratio.value = 5;
     comp.attack.value = 0.004;
     comp.release.value = 0.14;
-    comp.connect(offline.destination);
+    // P4: 温暖 EQ（低频微抬 + 高频柔化）串在压缩器与 destination 之间
+    const warmLow = offline.createBiquadFilter();
+    warmLow.type = 'lowshelf';
+    warmLow.frequency.value = 110;
+    warmLow.gain.value = 2.5;
+    const softHigh = offline.createBiquadFilter();
+    softHigh.type = 'highshelf';
+    softHigh.frequency.value = 5200;
+    softHigh.gain.value = -2.0;
+    comp.connect(warmLow);
+    warmLow.connect(softHigh);
+    softHigh.connect(offline.destination);
+
+    // P4: 侧链闪避增益（bass / chords 汇入）
+    const sidechainGain = offline.createGain();
+    sidechainGain.gain.value = 1.0;
+    sidechainGain.connect(comp);
+    // P4: 程序混响总线
+    const reverbIn = offline.createGain();
+    reverbIn.gain.value = 1.0;
+    const conv = offline.createConvolver();
+    conv.buffer = this._createReverbIR(offline);
+    const revHp = offline.createBiquadFilter();
+    revHp.type = 'highpass';
+    revHp.frequency.value = 260;
+    const revWet = offline.createGain();
+    revWet.gain.value = BGM_REVERB_WET;
+    reverbIn.connect(conv);
+    conv.connect(revHp);
+    revHp.connect(revWet);
+    revWet.connect(comp);
+
+    // P4: 每轨独立声像（居中轨道直接路由，不建 panner）
+    const tracks = {};
+    for (const k of ['drums', 'bass', 'chords', 'lead', 'brass', 'layer']) {
+      const target = (k === 'bass' || k === 'chords') ? sidechainGain : comp;
+      const pv = BGM_PAN_MAP[k] ?? 0;
+      if (pv !== 0 && typeof offline.createStereoPanner === 'function') {
+        const pan = offline.createStereoPanner();
+        pan.pan.value = pv;
+        pan.connect(target);
+        tracks[k] = pan;
+      } else {
+        tracks[k] = target;
+      }
+    }
 
     const echoIn = offline.createGain();
     echoIn.gain.value = 0.24;
@@ -1366,19 +1547,21 @@ export class ArcadeAudio {
     const sharedShaper = offline.createWaveShaper();
     sharedShaper.curve = this.driveCurve || this._createDriveCurve(28);
     sharedShaper.oversample = 'none';
-    sharedShaper.connect(comp);
+    sharedShaper.connect(tracks.lead); // P4: 主音吉他走偏左声像轨
     sharedShaper.connect(echoIn);
+    sharedShaper.connect(reverbIn);
 
     const env = {
       ctx: offline,
       bgmComp: comp,
       echoIn,
+      reverbIn,
+      sidechainGain,
       sharedShaper,
       noiseBuffer: this._createNoiseBuffer(1.2, offline),
       driveCurve: sharedShaper.curve,
       offline: true,
     };
-    const tracks = { drums: comp, bass: comp, chords: comp, lead: comp, brass: comp, layer: comp };
 
     // Render 1 full loop + 0.55s tail; fold the tail additively onto the loop start for a seamless wrap.
     for (let st = 0; st < song.steps; st++) {
@@ -1391,15 +1574,19 @@ export class ArcadeAudio {
         if (settled) return;
         settled = true;
         try {
-          const out = liveCtx.createBuffer(1, loopSamples, sr);
-          const raw = rendered.getChannelData(0);
-          const dst = out.getChannelData(0);
-          dst.set(raw.subarray(0, loopSamples));
-          // Overlap-add echo/cymbal/release tail onto the beginning of the loop for seamless wrap
-          const nTail = Math.min(tailSamples, raw.length - loopSamples);
-          for (let i = 0; i < nTail; i++) {
-            const s = dst[i] + raw[loopSamples + i];
-            dst[i] = s > 0.98 ? 0.98 : s < -0.98 ? -0.98 : s;
+          const out = liveCtx.createBuffer(2, loopSamples, sr);
+          // P4: 左右声道分别做 overlap-add 尾音无缝折叠
+          const nCh = Math.min(2, rendered.numberOfChannels || 1);
+          for (let ch = 0; ch < 2; ch++) {
+            const raw = rendered.getChannelData(Math.min(ch, nCh - 1));
+            const dst = out.getChannelData(ch);
+            dst.set(raw.subarray(0, loopSamples));
+            // Overlap-add echo/cymbal/release tail onto the beginning of the loop for seamless wrap
+            const nTail = Math.min(tailSamples, raw.length - loopSamples);
+            for (let i = 0; i < nTail; i++) {
+              const s = dst[i] + raw[loopSamples + i];
+              dst[i] = s > 0.98 ? 0.98 : s < -0.98 ? -0.98 : s;
+            }
           }
           // LRU cap of 3 rendered loops (~1 MB max RAM)
           if (this._bgmBufCache.size >= 3) {
@@ -1551,6 +1738,13 @@ export class ArcadeAudio {
       clearInterval(this.seqTimer);
       this.seqTimer = null;
     }
+    if (this.bgmSidechainGain && this.ctx) {
+      try {
+        const now = this.ctx.currentTime;
+        this.bgmSidechainGain.gain.cancelScheduledValues(now);
+        this.bgmSidechainGain.gain.setValueAtTime(1.0, now);
+      } catch (e) { /* ignore */ }
+    }
     this.bgmMode = 'none';
     this.bgmIntensity = 0;
     if (this._bgmBaseStep) this._stepSec = this._bgmBaseStep;
@@ -1561,6 +1755,13 @@ export class ArcadeAudio {
     if (this.seqTimer) {
       clearInterval(this.seqTimer);
       this.seqTimer = null;
+    }
+    if (this.bgmSidechainGain && this.ctx) {
+      try {
+        const now = this.ctx.currentTime;
+        this.bgmSidechainGain.gain.cancelScheduledValues(now);
+        this.bgmSidechainGain.gain.setValueAtTime(1.0, now);
+      } catch (e) { /* ignore */ }
     }
     if (this.ctx && this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
       try {
@@ -1660,7 +1861,7 @@ export class ArcadeAudio {
     this._playTone(freq, freq * 0.62, dur, 'sine', gainVal, null, delay);
   }
 
-  playHitImpact(material = 'flesh', combo = 0, isKill = false) {
+  playHitImpact(material = 'flesh', combo = 0, isKill = false, rapidKills = 1) {
     this._mark('playHitImpact');
     const thrKey = isKill ? `kill_${material}` : `hit_${material}`;
     const thrMs = isKill ? KILL_IMPACT_THROTTLE_MS : HIT_IMPACT_THROTTLE_MS;
@@ -1680,7 +1881,9 @@ export class ArcadeAudio {
       }
     }
     if (isKill) {
-      this._playTone(material === 'metal' ? 2800 : 1900, material === 'metal' ? 1400 : 880, 0.055, 'triangle', 0.16);
+      // P2: 短时连杀音高微升（每级 +5%，封顶 +20%）
+      const pitchMult = 1 + Math.min(4, Math.max(0, rapidKills - 1)) * 0.05;
+      this._playTone((material === 'metal' ? 2800 : 1900) * pitchMult, (material === 'metal' ? 1400 : 880) * pitchMult, 0.055, 'triangle', 0.16);
       this._sub(65, 0.11, 0.32);
     }
   }
@@ -1812,14 +2015,18 @@ export class ArcadeAudio {
       this._sub(55, weapon === 'CANNON' ? 0.26 : 0.18, weapon === 'S' ? 0.42 : 0.48);
     }
     if (weapon === 'P') {
+      // P4: 步枪/机枪/散弹随机音高微抖动（±4%），消除连射电报机感
+      const j = 1 + (Math.random() * 2 - 1) * SHOT_PITCH_JITTER;
       this._playNoise(0.065, 1900, 'highpass', 0.3);
-      this._playTone(480, 115, 0.068, 'square', 0.22);
+      this._playTone(480 * j, 115 * j, 0.068, 'square', 0.22);
     } else if (weapon === 'H') {
+      const j = 1 + (Math.random() * 2 - 1) * SHOT_PITCH_JITTER;
       this._playNoise(0.06, 1300, 'bandpass', 0.38);
-      this._playTone(300, 78, 0.062, 'sawtooth', 0.28);
+      this._playTone(300 * j, 78 * j, 0.062, 'sawtooth', 0.28);
     } else if (weapon === 'S') {
+      const j = 1 + (Math.random() * 2 - 1) * SHOT_PITCH_JITTER;
       this._playNoise(0.28, 480, 'lowpass', 0.72);
-      this._playTone(165, 34, 0.24, 'sawtooth', 0.44);
+      this._playTone(165 * j, 34 * j, 0.24, 'sawtooth', 0.44);
     } else if (weapon === 'R' || weapon === 'TORPEDO') {
       this._playNoise(0.24, 880, 'bandpass', 0.42);
       this._playTone(230, 560, 0.18, 'sawtooth', 0.24);
@@ -1877,12 +2084,14 @@ export class ArcadeAudio {
     if (!this._throttle(`expl_${big ? 1 : 0}`, MOBILE_AUDIO ? 60 : 35)) return;
     const dur = big ? 0.64 : 0.36;
     this._click(big ? 0.45 : 0.32);
-    this._sub(big ? 50 : 58, big ? 0.34 : 0.2, big ? 0.6 : 0.42);
+    this._sub(big ? 50 : 58, big ? 0.48 : 0.2, big ? 0.6 : 0.42); // P4: big 次低频尾音 0.34s → 0.48s
     this._playNoise(dur, big ? 260 : 460, 'lowpass', big ? 0.82 : 0.56);
     this._playTone(big ? 115 : 165, 24, dur * 0.9, 'sawtooth', big ? 0.48 : 0.32);
     if (big) {
       this._playNoise(0.38, 950, 'bandpass', 0.36, 0.05);
       this._playTone(68, 22, 0.5, 'sine', 0.5, null, 0.02);
+      // P4: 金属碎片高频清脆溅射（0.05s 延迟，2800Hz bandpass）
+      this._playNoise(0.14, 2800, 'bandpass', 0.22, 0.05, 1.4);
     }
   }
 

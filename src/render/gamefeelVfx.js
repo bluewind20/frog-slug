@@ -9,8 +9,49 @@ function hn(n) {
 }
 
 // ---------------- W4-M1.3: Weapon signature attachment VFX at the muzzle ----------------
+// P3: 开火瞬间分层枪口焰（P/H 十字星焰 · S/FS 扇形爆燃 · L/C/LC/HC 菱形光环）——纯渲染，确定性闪烁
+function drawKickFlash(ctx, mx, my, ang, w, time, kick) {
+  if (!(kick > 0.25)) return;
+  const k = Math.min(1, kick);
+  ctx.save();
+  ctx.translate(mx, my);
+  ctx.globalCompositeOperation = 'lighter';
+  if (w === 'P' || w === 'H') {
+    // 2 帧交替旋转 0 / 0.35rad 的尖锐黄白十字星焰
+    ctx.rotate(ang + (Math.floor(time * 40) % 2 === 1 ? 0.35 : 0));
+    const L = (w === 'H' ? 15 : 12) + k * 8;
+    const T = 2.2 + k * 1.2;
+    ctx.fillStyle = `rgba(255, 226, 120, ${0.55 + k * 0.4})`;
+    ctx.beginPath(); ctx.moveTo(-L, 0); ctx.lineTo(0, -T); ctx.lineTo(L, 0); ctx.lineTo(0, T); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, -L); ctx.lineTo(T, 0); ctx.lineTo(0, L); ctx.lineTo(-T, 0); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.6 + k * 0.35})`;
+    ctx.beginPath(); ctx.arc(0, 0, 2.6 + k * 1.4, 0, Math.PI * 2); ctx.fill();
+  } else if (w === 'S' || w === 'FS') {
+    // 宽 45° 扇形橙红爆燃锥 + 白色根部核心
+    ctx.rotate(ang);
+    const R = 30 + k * 26;
+    const half = Math.PI / 8;
+    ctx.fillStyle = w === 'FS' ? `rgba(255, 80, 20, ${0.3 + k * 0.35})` : `rgba(255, 130, 30, ${0.3 + k * 0.35})`;
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, R, -half, half); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = `rgba(255, 255, 255, ${0.5 + k * 0.4})`;
+    ctx.beginPath(); ctx.arc(2, 0, 5 + k * 4, 0, Math.PI * 2); ctx.fill();
+  } else if (w === 'L' || w === 'C' || w === 'LC' || w === 'HC') {
+    // 青白色菱形光环 + 细十字闪芒
+    ctx.rotate(ang);
+    const R = 9 + k * 9;
+    ctx.strokeStyle = `rgba(150, 250, 255, ${0.5 + k * 0.4})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(R, 0); ctx.lineTo(0, R * 0.7); ctx.lineTo(-R, 0); ctx.lineTo(0, -R * 0.7); ctx.closePath(); ctx.stroke();
+    ctx.strokeStyle = `rgba(255, 255, 255, ${0.45 + k * 0.4})`;
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(-R * 1.8, 0); ctx.lineTo(R * 1.8, 0); ctx.moveTo(0, -R * 1.2); ctx.lineTo(0, R * 1.2); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function renderWeaponAttachmentVfx(ctx, mx, my, aimX, aimY, facing, weapon, time, kick = 0, imgs = null) {
   const w = weapon || 'P';
+  drawKickFlash(ctx, mx, my, Math.atan2(aimY, aimX), w, time, kick);
   if (w === 'P') return;
   const ang = Math.atan2(aimY, aimX);
   ctx.save();
