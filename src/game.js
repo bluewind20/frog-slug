@@ -149,6 +149,10 @@ import {
 
 const CABIN_CEIL_Y = 170; // W6-M6 S8: sky route B cabin ceiling (player feet y >= 170)
 const STORAGE_KEY = 'frog_slug_high_score_v2';
+const HITSTOP_SKIP_KEYS = new Set(['KeyP', 'Escape', 'KeyM', 'KeyR']);
+const CRUSHABLE_ENEMY_TYPES = new Set(['rifle', 'charger', 'pyro', 'bazooka', 'shield', 'astro', 'diver']);
+const damp60 = (k, dt) => Math.pow(k, dt * 60);
+const chance60 = (p, dt) => 1 - Math.pow(1 - p, dt * 60);
 
 
 export class FrogSlugGame {
@@ -180,6 +184,8 @@ export class FrogSlugGame {
     }
     this.autoFire = savedSettings.autoFire !== undefined ? Boolean(savedSettings.autoFire) : false;
     this.aimLockTarget = null;
+    this.autoPaused = false;
+    this._hsInput = { codes: new Set(), mouseLeft: false, mouseRight: false, mouseMiddle: false };
     this.scoring = createScoringState(this.autoAim);
 
     // Debug & deterministic test hooks (activated via ?debug=1)
@@ -211,6 +217,7 @@ export class FrogSlugGame {
   }
 
   enterVillage() {
+    this.assets?.preloadVillage?.();
     this.audio.stopBgm();
     this.village = createVillageState(this);
     this.state = 'village';
@@ -416,6 +423,7 @@ export class FrogSlugGame {
     const prevScore = preserveCampaign ? this.score : 0;
 
     this.stageIndex = Math.max(0, Math.min(STAGES.length - 1, stageIndex));
+    this.assets?.preloadStage?.(this.stageIndex);
     this.reseedRng(this.runSeed);
     const data = createStageData(this.stageIndex, this.runSeed);
     this.stage = data.stage;
@@ -574,6 +582,12 @@ export class FrogSlugGame {
     this.timer = 99;
     this.shake = 0;
     this.hitStop = 0;
+    if (this._hsInput) {
+      this._hsInput.codes.clear();
+      this._hsInput.mouseLeft = false;
+      this._hsInput.mouseRight = false;
+      this._hsInput.mouseMiddle = false;
+    }
     this.banner = null;
     this.showGoArrow = false;
     this.goArrowTimer = 0;
@@ -616,6 +630,7 @@ export class FrogSlugGame {
   _startStageInternal(stageIndex = this.selectedStage, preserveCampaign = false) {
     this.audio.ensureContext();
     this.audio.playStartCoin();
+    if (this.input) this.input.usingMouseAim = false;
     this.resetWorld(stageIndex, preserveCampaign);
     this.state = 'playing';
     this.showBanner(
@@ -660,8 +675,22 @@ export class FrogSlugGame {
   }
 
   togglePause() {
-    if (this.state === 'playing') this.state = 'paused';
-    else if (this.state === 'paused') this.state = 'playing';
+    if (this.state === 'playing') {
+      this.state = 'paused';
+      this.autoPaused = false;
+    } else if (this.state === 'paused') {
+      this.state = 'playing';
+      this.autoPaused = false;
+      this.audio?.resumeFromBackground?.();
+    }
+  }
+
+  pauseForBackground() {
+    if (this.state === 'playing') {
+      this.state = 'paused';
+      this.autoPaused = true;
+    }
+    this.audio?.suspendForBackground?.();
   }
 
   update(rawDt) {
@@ -700,7 +729,7 @@ export class FrogSlugGame {
       return;
     }
 
-    if (this.input.restartPressed && this.state !== 'title' && this.mode?.type !== 'arcade') {
+    if (this.input.restartPressed && this.state !== 'title' && this.state !== 'victory_seq' && this.mode?.type !== 'arcade') {
       this.restartCurrentMode();
       return;
     }
@@ -842,8 +871,25 @@ export class FrogSlugGame {
 
     this._updateFeedbackFx(rawDt);
     if (this.hitStop > 0) {
+      // Preserve combat edge-triggered inputs during hitstop so jumps/shots/bombs execute on first unfrozen frame
+      for (const code of this.input.justPressed) {
+        if (!HITSTOP_SKIP_KEYS.has(code)) this._hsInput.codes.add(code);
+      }
+      if (this.input.mouseJustLeft) this._hsInput.mouseLeft = true;
+      if (this.input.mouseJustRight) this._hsInput.mouseRight = true;
+      if (this.input.mouseJustMiddle) this._hsInput.mouseMiddle = true;
       this.hitStop = Math.max(0, this.hitStop - rawDt);
       return;
+    }
+    if (this._hsInput.codes.size > 0 || this._hsInput.mouseLeft || this._hsInput.mouseRight || this._hsInput.mouseMiddle) {
+      for (const code of this._hsInput.codes) this.input.justPressed.add(code);
+      if (this._hsInput.mouseLeft) this.input.mouseJustLeft = true;
+      if (this._hsInput.mouseRight) this.input.mouseJustRight = true;
+      if (this._hsInput.mouseMiddle) this.input.mouseJustMiddle = true;
+      this._hsInput.codes.clear();
+      this._hsInput.mouseLeft = false;
+      this._hsInput.mouseRight = false;
+      this._hsInput.mouseMiddle = false;
     }
 
     const dt = rawDt * (this.timeScale || 1.0);
@@ -859,9 +905,11 @@ export class FrogSlugGame {
       if (this.mode?.type === 'arcade' && this.mode.arcade) this.mode.arcade.runTime = (this.mode.arcade.runTime || 0) + dt;
       this.stageElapsedTime += dt;
       updateScoring(this, dt);
-      const prevTimer = this.timer;
-      this.timer = Math.max(0, this.timer - dt * 0.36);
-      if (this.timer <= 0 && prevTimer > 0) this._handleTimeUp();
+      if (this.mode?.type !== 'endless') {
+        const prevTimer = this.timer;
+        this.timer = Math.max(0, this.timer - dt * 0.36);
+        if (this.timer <= 0 && prevTimer > 0) this._handleTimeUp();
+      }
     }
 
     this._updateEnvParticles(dt);
@@ -1262,6 +1310,7 @@ export class FrogSlugGame {
 
   _getPlayerBoundsX() {
     if (this.zoneCam) return { minX: this.zoneCam.minX + 20, maxX: this.zoneCam.minX + 940 };
+    if (this.mode?.type === 'endless') return { minX: 32, maxX: VIEW_WIDTH - 32 };
     const worldMaxX = this.stageLength - 36;
     const minX = Math.min(worldMaxX - 80, this.camX + 32);
     if (this.activeLockEncounter) {
@@ -1700,7 +1749,7 @@ export class FrogSlugGame {
       p.onGround = p.y >= GROUND_Y - 2;
       p.crouching = false;
       this._updateAimVector(vertDir * 0.35);
-      if (this.nextFxRandom() < 0.45) {
+      if (this.nextFxRandom() < chance60(0.45, dt)) {
         if (vehicleDef(this.slug.vehicleType).move === 'swim') this.particles.spawnBubble(p.x - p.facing * 52, p.y - 45);
         else this.particles.spawnHitSparks(p.x - p.facing * 58, p.y - 46, '#5cf2ff', 1);
       }
@@ -1792,17 +1841,19 @@ export class FrogSlugGame {
       }
 
       if (!this.input.jumpHeld && p.vy < -230 && !this.stage.swimMode && !(p.geyserBoost > 0) && !(this.abilities && this.abilities.chargingJumpBoost) && !(p.inSlug && this.slug.sp?.noCut)) {
-        p.vy *= 0.88;
+        p.vy *= damp60(0.88, dt);
       }
 
       const prevX = p.x;
       const prevY = p.y;
+      const prevVy = p.vy;
       if (!(this.abilities && this.abilities.wallClinging)) {
         p.vy += this.gravity * dt;
       }
       if (this.stage.swimMode && p.vy > 260) p.vy = 260;
       p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      // Trapezoidal vertical integration keeps jump arcs identical across 30/60/120/240Hz
+      p.y += (prevVy + p.vy) * 0.5 * dt;
       // W4-M1: recoil impulse integrates as velocity and damps out in ~0.12s (bounds-clamped below)
       if (p.recoilVx) {
         p.x += p.recoilVx * dt;
@@ -1941,11 +1992,10 @@ export class FrogSlugGame {
 
   _checkVehicleCrush() {
     const p = this.player;
-    const CRUSHABLE = new Set(['rifle', 'charger', 'pyro', 'bazooka', 'shield', 'astro', 'diver']);
     const dir = Math.sign(p.vx) || p.facing;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
-      if (!CRUSHABLE.has(e.type) || e.isMidBoss || e.parachute) continue;
+      if (!CRUSHABLE_ENEMY_TYPES.has(e.type) || e.isMidBoss || e.parachute) continue;
       const ahead = (e.x - p.x) * dir;
       if (ahead < -30 || ahead > 72) continue;
       if (Math.abs((e.y - e.h * 0.5) - (p.y - 50)) > 72) continue;
@@ -1992,7 +2042,7 @@ export class FrogSlugGame {
       const dy = worldMy - originY;
       const len = Math.hypot(dx, dy);
       if (len > 14) {
-        if (Math.abs(dx) > 10 && this.input.mouseDownLeft) p.facing = dx >= 0 ? 1 : -1;
+        if (Math.abs(dx) > 10 && (this.input.mouseDownLeft || this.input.fireHeld)) p.facing = dx >= 0 ? 1 : -1;
         p.aimX = dx / len;
         p.aimY = dy / len;
         return;
@@ -2169,28 +2219,28 @@ export class FrogSlugGame {
 
   _tryTongueMelee() {
     const p = this.player;
-    const reachX = p.x + p.facing * 52;
+    const reachX = p.x + p.facing * 50;
     const reachY = p.y - 44;
     let hitSomething = false;
 
     const iso = this.getStageIsolation();
     if (!iso.hideStagePows) {
       for (const pow of this.pows) {
-        if (pow.state === 'tied' && Math.abs(pow.x - reachX) < 58 && Math.abs(pow.y - p.y) < 55) {
+        if (pow.state === 'tied' && Math.abs(pow.x - reachX) < 56 && Math.abs(pow.y - p.y) < 52) {
           this._rescuePow(pow);
           hitSomething = true;
         }
       }
     }
     for (const enemy of this.enemies) {
-      if (Math.abs(enemy.x - reachX) < 66 && Math.abs((enemy.y - enemy.h * 0.5) - reachY) < 60) {
+      if (Math.abs(enemy.x - reachX) < 58 && Math.abs((enemy.y - enemy.h * 0.5) - reachY) < 50) {
         this._damageEnemy(enemy, 5.0, p.facing * 260, true); // Pierces shields!
         hitSomething = true;
       }
     }
     if (!iso.hideStageProps) {
       for (const prop of this.props) {
-        if (prop.alive && Math.abs(prop.x - reachX) < 58 && Math.abs((prop.y - 26) - reachY) < 55) {
+        if (prop.alive && Math.abs(prop.x - reachX) < 56 && Math.abs((prop.y - 26) - reachY) < 52) {
           this._damageProp(prop, 3);
           hitSomething = true;
         }
@@ -2687,6 +2737,7 @@ export class FrogSlugGame {
 
   _updatePickups(dt) {
     const p = this.player;
+    const activePlatforms = this.pickups.length > 0 ? this.getActivePlatforms() : null;
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const pk = this.pickups[i];
       pk.bob += dt * 5;
@@ -2699,9 +2750,9 @@ export class FrogSlugGame {
       pk.vy += this.gravity * 0.68 * dt;
       pk.x += pk.vx * dt;
       pk.y += pk.vy * dt;
-      pk.vx *= 0.96;
+      pk.vx *= damp60(0.96, dt);
 
-      for (const plat of this.getActivePlatforms()) {
+      for (const plat of activePlatforms) {
         if (pk.vy >= 0 && pk.x >= plat.x && pk.x <= plat.x + plat.w && pk.y >= plat.y && pk.y <= plat.y + 18) {
           pk.y = plat.y;
           pk.vy = 0;
@@ -2718,7 +2769,7 @@ export class FrogSlugGame {
           const pull = (320 + (165 - mdist) * 2.2) * dt;
           pk.x += (mdx / mdist) * pull;
           pk.y += (mdy / mdist) * pull;
-          pk.vy *= 0.85;
+          pk.vy *= damp60(0.85, dt);
         }
       }
 
@@ -2836,13 +2887,13 @@ export class FrogSlugGame {
       }
       // W4-M1: damped hit knockback + hit squash timer (always lock-arena clamped)
       if (e.hitSquash > 0) e.hitSquash = Math.max(0, e.hitSquash - dt);
-      if (Math.abs(e.vx) > 100 && e.y >= GROUND_Y - 2 && this.nextFxRandom() < 0.05) this._spawnBiomeKick(e.x - Math.sign(e.vx) * 14, 1);
+      if (Math.abs(e.vx) > 100 && e.y >= GROUND_Y - 2 && this.nextFxRandom() < chance60(0.05, dt)) this._spawnBiomeKick(e.x - Math.sign(e.vx) * 14, 1);
       if (e.knockVx) this._applyEnemyKnock(e, dt);
       if (e.enterTimer > 0) {
         e.enterTimer = Math.max(0, e.enterTimer - dt);
         if (e.enterDash) {
           e.x -= 420 * dt;
-          if (this.nextFxRandom() < 0.35) this.particles.spawnDust(e.x + 14, e.y, 1);
+          if (this.nextFxRandom() < chance60(0.35, dt)) this.particles.spawnDust(e.x + 14, e.y, 1);
         }
         if (e.enterTimer <= 0) this.particles.spawnDust(e.x, e.y, 4);
       }
@@ -2861,7 +2912,7 @@ export class FrogSlugGame {
         e.windupTimer = 0;
         e._fireNow = false;
         e.stunTimer = Math.max(0, e.stunTimer - dt);
-        e.vx *= 0.82;
+        e.vx *= damp60(0.82, dt);
         continue;
       }
       if (e.canFire === false || e.dousedTimer > 0) {
@@ -2869,7 +2920,7 @@ export class FrogSlugGame {
       }
       const prevEnemyX = e.x;
       if (p.camouflaged && !e.isMidBoss) {
-        e.vx *= 0.85;
+        e.vx *= damp60(0.85, dt);
         continue;
       }
       e.animTimer += dt * 7;
@@ -2916,7 +2967,10 @@ export class FrogSlugGame {
         e._fireNow = false;
         // Still apply boundary clamping UNLESS surrendering or fleeing!
         const isEscaping = e.aiState === 'surrender' || e.aiState === 'flee';
-        if (!isEscaping) {
+        if (this.mode?.type === 'endless') {
+          // Only surrendered goats exiting for mercy removal may leave right edge; all others stay in arena
+          if (!e.fleeFromSurrender) e.x = Math.min(VIEW_WIDTH - 24, e.x);
+        } else if (!isEscaping) {
           if (this.activeLockEncounter && !this.activeLockEncounter.isBossZone) {
             const effLock = this._getEffectiveLockCamX(this.activeLockEncounter);
             const lockMin = effLock + 42;
@@ -3183,7 +3237,10 @@ export class FrogSlugGame {
 
       // Cull straggler enemies far behind camera when NOT in a locked wave;
       // during a locked wave, keep EVERY enemy strictly inside the visible arena so it can NEVER escape off-screen!
-      if (this.activeLockEncounter && !this.activeLockEncounter.isBossZone) {
+      if (this.mode?.type === 'endless') {
+        // Keep endless enemies within the 1-screen arena on the right; allow reaching left gate (x <= 56)
+        e.x = Math.min(VIEW_WIDTH - 24, e.x);
+      } else if (this.activeLockEncounter && !this.activeLockEncounter.isBossZone) {
         const effLock = this._getEffectiveLockCamX(this.activeLockEncounter);
         const lockMin = effLock + 42;
         const lockMax = Math.min(this.stageLength - 24, effLock + VIEW_WIDTH - 42);
@@ -3200,7 +3257,9 @@ export class FrogSlugGame {
     e.x += e.knockVx * dt;
     e.knockVx *= Math.pow(0.001, dt);
     if (Math.abs(e.knockVx) < 4) e.knockVx = 0;
-    if (this.activeLockEncounter && !this.activeLockEncounter.isBossZone) {
+    if (this.mode?.type === 'endless') {
+      e.x = Math.min(VIEW_WIDTH - 24, e.x);
+    } else if (this.activeLockEncounter && !this.activeLockEncounter.isBossZone) {
       const effLock = this._getEffectiveLockCamX(this.activeLockEncounter);
       const lockMin = effLock + 42;
       const lockMax = Math.min(this.stageLength - 24, effLock + VIEW_WIDTH - 42);
@@ -3533,6 +3592,7 @@ export class FrogSlugGame {
 
   _updateProjectiles(dt) {
     // Player bullets
+    const iso = this.playerBullets.length > 0 ? this.getStageIsolation() : null;
     for (let i = this.playerBullets.length - 1; i >= 0; i--) {
       const b = this.playerBullets[i];
       b.life -= dt;
@@ -3562,7 +3622,7 @@ export class FrogSlugGame {
           b.vy = Math.sin(newAng) * spd;
         }
         }
-        if (this.nextFxRandom() < 0.5) this.particles.spawnSmoke(b.x, b.y, false, 5);
+        if (this.nextFxRandom() < chance60(0.5, dt)) this.particles.spawnSmoke(b.x, b.y, false, 5);
       }
 
       if (b.ax) b.vx += b.ax * dt;
@@ -3570,9 +3630,9 @@ export class FrogSlugGame {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
 
-      if (b.kind === 'R' && this.nextFxRandom() < 0.65) this.particles.spawnSmoke(b.x, b.y, false, 7);
+      if (b.kind === 'R' && this.nextFxRandom() < chance60(0.65, dt)) this.particles.spawnSmoke(b.x, b.y, false, 7);
       if (b.kind === 'GR_MAIN') {
-        if (this.nextFxRandom() < 0.65) this.particles.spawnSmoke(b.x, b.y, false, 7);
+        if (this.nextFxRandom() < chance60(0.65, dt)) this.particles.spawnSmoke(b.x, b.y, false, 7);
         b.splitTimer -= dt;
         if (b.splitTimer <= 0) {
           splitHiveRocket(this, b);
@@ -3580,7 +3640,7 @@ export class FrogSlugGame {
           continue;
         }
       }
-      if ((b.kind === 'F' || b.kind === 'FS') && this.nextFxRandom() < 0.45) this.particles.spawnFlamePuff(b.x, b.y, b.vx * 0.15, -35, 11);
+      if ((b.kind === 'F' || b.kind === 'FS') && this.nextFxRandom() < chance60(0.45, dt)) this.particles.spawnFlamePuff(b.x, b.y, b.vx * 0.15, -35, 11);
       if (b.spawnsFireZone && b.y >= GROUND_Y) {
         spawnFireZone(this, b.x, GROUND_Y);
         this.playerBullets.splice(i, 1);
@@ -3588,7 +3648,6 @@ export class FrogSlugGame {
       }
 
       let hit = false;
-      const iso = this.getStageIsolation();
       const accOnHit = () => { if (b._acc && !b._accHit) { b._accHit = true; registerShotHit(this); } };
 
       if (!iso.hideStagePows) {
@@ -3811,7 +3870,9 @@ export class FrogSlugGame {
       g.y += g.vy * dt;
 
       let explode = false;
-      for (const e of this.enemies.slice()) {
+      for (let j = this.enemies.length - 1; j >= 0; j--) {
+        const e = this.enemies[j];
+        if (!e) continue;
         if (Math.abs(g.x - e.x) < 42 && Math.abs(g.y - (e.y - e.h * 0.5)) < 48) {
           // W4-M3.3: goat cannon bowls through 1~2 small goats before blowing up
           if (g.isGoatCannon && (g.pierceLeft || 0) > 0 && !e.isMidBoss && !['mech', 'bunker', 'turret', 'ufo'].includes(e.type)) {
@@ -3841,7 +3902,7 @@ export class FrogSlugGame {
           g.vx *= Math.pow(0.55, dt);
           g.rolling = true;
           if (Math.abs(g.vx) < 90) explode = true;
-          if (this.nextFxRandom() < 0.3) this.particles.spawnDust(g.x, GROUND_Y, 1);
+          if (this.nextFxRandom() < chance60(0.3, dt)) this.particles.spawnDust(g.x, GROUND_Y, 1);
         } else if (g.kind === 'cannon' || g.bounces >= 1) explode = true;
         else { g.vy = -g.vy * 0.52; g.vx *= 0.72; g.bounces += 1; }
       }

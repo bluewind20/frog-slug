@@ -3,6 +3,13 @@
 import { drawStarFlare } from './render/vfxRenderer.js';
 import { FX_SEQ } from './assets.js';
 
+const MAX_PARTICLES = 280;
+const MAX_CASINGS = 80;
+const MAX_EXPLOSIONS = 28;
+const MAX_POPUPS = 24;
+const MAX_BEAMS = 24;
+const MAX_BOLTS = 20;
+
 export class ParticleSystem {
   constructor() {
     this.particles = [];
@@ -344,6 +351,13 @@ export class ParticleSystem {
   }
 
   update(dt, groundY) {
+    if (this.particles.length > MAX_PARTICLES) this.particles.splice(0, this.particles.length - MAX_PARTICLES);
+    if (this.casings.length > MAX_CASINGS) this.casings.splice(0, this.casings.length - MAX_CASINGS);
+    if (this.explosions.length > MAX_EXPLOSIONS) this.explosions.splice(0, this.explosions.length - MAX_EXPLOSIONS);
+    if (this.popups.length > MAX_POPUPS) this.popups.splice(0, this.popups.length - MAX_POPUPS);
+    if (this.beams.length > MAX_BEAMS) this.beams.splice(0, this.beams.length - MAX_BEAMS);
+    if (this.bolts.length > MAX_BOLTS) this.bolts.splice(0, this.bolts.length - MAX_BOLTS);
+
     for (let i = this.explosions.length - 1; i >= 0; i--) {
       this.explosions[i].life -= dt;
       if (this.explosions[i].life <= 0) this.explosions.splice(i, 1);
@@ -396,7 +410,7 @@ export class ParticleSystem {
           c.bounced = true;
         } else {
           c.vy = 0;
-          c.vx *= 0.85;
+          c.vx *= Math.pow(0.85, dt * 60);
           c.vrot = 0;
         }
       }
@@ -406,7 +420,7 @@ export class ParticleSystem {
       const pop = this.popups[i];
       pop.life -= dt;
       pop.y += pop.vy * dt;
-      pop.vy *= 0.94;
+      pop.vy *= Math.pow(0.94, dt * 60);
       if (pop.life <= 0) this.popups.splice(i, 1);
     }
   }

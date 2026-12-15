@@ -461,7 +461,7 @@ export class ArcadeAudio {
     this.mobileProfile = MOBILE_AUDIO;
     this.ctxOptions = null;
     this.bgmLookahead = MOBILE_AUDIO ? 0.35 : 0.14; // s; survives >200 ms main-thread stalls on mobile
-    this.sfxMaxVoices = MOBILE_AUDIO ? 12 : Infinity;
+    this.sfxMaxVoices = MOBILE_AUDIO ? 12 : 20;
     this._sfxVoices = [];
     this.sfxPeak = 0;
     this.sfxStolen = 0;
@@ -480,7 +480,10 @@ export class ArcadeAudio {
     this._bgmToken = 0;
     this._bgmPendingBuf = null;
     this._liveBgmBusReady = false;
+    this._bgSuspended = false;
     if (MOBILE_AUDIO && typeof document !== 'undefined') this.installUnlock();
+    // Eagerly fetch announcer manifest on all platforms so the very first announce() uses recordings
+    if (typeof fetch === 'function' && typeof document !== 'undefined') this._loadVoiceManifest();
   }
 
   _autoDisconnect(endSrc, nodes) {
@@ -643,9 +646,8 @@ export class ArcadeAudio {
       this.noiseBuffer = this._createNoiseBuffer(1.2);
       this.driveCurve = this._createDriveCurve(28);
       this._preloadVoices();
-      // mobile: fetch + decode the announcer as soon as audio is unlocked, so the first line is a
-      // recording rather than the TTS fallback (manifest was otherwise only loaded on first announce())
-      if (MOBILE_AUDIO) this._loadVoiceManifest();
+      // Fetch + decode announcer recordings on all platforms as soon as audio context is created
+      this._loadVoiceManifest();
     }
     if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
       this._tryResume();
@@ -1540,6 +1542,7 @@ export class ArcadeAudio {
   stopBgm() {
     this._bgmToken += 1;
     this._bgmPendingBuf = null;
+    this._bgSuspended = false;
     this._stopBufferedBgmSource();
     if (this.seqTimer) {
       clearInterval(this.seqTimer);
@@ -1548,6 +1551,31 @@ export class ArcadeAudio {
     this.bgmMode = 'none';
     this.bgmIntensity = 0;
     if (this._bgmBaseStep) this._stepSec = this._bgmBaseStep;
+  }
+
+  suspendForBackground() {
+    this._bgSuspended = true;
+    if (this.seqTimer) {
+      clearInterval(this.seqTimer);
+      this.seqTimer = null;
+    }
+    if (this.ctx && this.ctx.state === 'running' && typeof this.ctx.suspend === 'function') {
+      try {
+        const p = this.ctx.suspend();
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) { /* ignore */ }
+    }
+  }
+
+  resumeFromBackground() {
+    if (!this._bgSuspended) return;
+    this._bgSuspended = false;
+    if (this.ctx && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted')) {
+      this._tryResume();
+    }
+    if (this.bgmMode !== 'none' && !this.seqTimer && !this._bgmBufSrc && !this._bgmPendingBuf && this._song) {
+      if (this.bgmBackend === 'sequencer') this._startLiveSequencer(this._song);
+    }
   }
 
   // 0 = normal; 1 = Boss P3 (tempo x1.12 + extra layer track). Does not reset currentStep.
@@ -1761,7 +1789,7 @@ export class ArcadeAudio {
   }
 
   playShot(weapon = 'P') {
-    if (MOBILE_AUDIO && !this._throttle(`shot_${weapon}`, 55)) return;
+    if (!this._throttle(`shot_${weapon}`, MOBILE_AUDIO ? 55 : 28)) return;
     if (weapon === 'S' || weapon === 'R' || weapon === 'CANNON') {
       // W4-M2: punchy transient + sub-bass layer to kill the cheap pure-saw feel
       this._click(0.38);
@@ -1830,7 +1858,7 @@ export class ArcadeAudio {
   }
 
   playExplosion(big = false) {
-    if (MOBILE_AUDIO && !this._throttle(`expl_${big ? 1 : 0}`, 60)) return;
+    if (!this._throttle(`expl_${big ? 1 : 0}`, MOBILE_AUDIO ? 60 : 35)) return;
     const dur = big ? 0.64 : 0.36;
     this._click(big ? 0.45 : 0.32);
     this._sub(big ? 50 : 58, big ? 0.34 : 0.2, big ? 0.6 : 0.42);
@@ -1843,7 +1871,7 @@ export class ArcadeAudio {
   }
 
   playShieldHit() {
-    if (MOBILE_AUDIO && !this._throttle('shhit', 55)) return;
+    if (!this._throttle('shhit', MOBILE_AUDIO ? 55 : 30)) return;
     this._playTone(720, 1280, 0.1, 'sine', 0.28);
     this._playTone(1040, 520, 0.12, 'triangle', 0.2, null, 0.03);
   }

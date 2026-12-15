@@ -403,6 +403,19 @@ async function boot() {
     });
   }
 
+  // Auto-pause active gameplay and suspend audio on tab hide or window blur
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      game.pauseForBackground();
+      game.saveSystem?.flush?.();
+    }
+  });
+  window.addEventListener('blur', () => {
+    if (game.state === 'playing') {
+      game.pauseForBackground();
+    }
+  });
+
   let lastTs = performance.now();
   let consecutiveFrameErrors = 0;
   function frame(ts) {

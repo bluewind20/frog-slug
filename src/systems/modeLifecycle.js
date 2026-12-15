@@ -159,16 +159,29 @@ export function restartCurrentMode(game) {
   if (type === 'arcade') {
     return game.mode; // arcade: no restart (S2 handles continue / gameover)
   }
-  return enterMode(game, 'campaign', {
+  const keepStartScore = Math.max(0, game.scoring?.stageStartScore || 0);
+  const mode = enterMode(game, 'campaign', {
     stageIndex: game.stageIndex,
     preserveCampaign: false,
   });
+  if (keepStartScore > 0) {
+    game.score = keepStartScore;
+    if (game.scoring) game.scoring.stageStartScore = keepStartScore;
+  }
+  return mode;
 }
 
 /**
  * Unified exit to title screen. Always clears extra-mode state and transient modifiers.
  */
 export function exitModeToTitle(game) {
+  if (game.state === 'victory_seq' && game.boss && !game.boss._victorySettled) {
+    // Preserve clear / medals / coins if player exits to stage select during Boss death explosion
+    if (game.mode?.type !== 'boss_rush') {
+      settleModeBossVictory(game);
+    }
+  }
+  game.saveSystem?.flush?.();
   game.audio.stopBgm();
   resetToCampaignMode(game, { randomizeSeed: false });
   game.state = 'title';
@@ -180,9 +193,11 @@ export function exitModeToTitle(game) {
  * Strictly isolates campaign saves/endings from extra modes.
  */
 export function settleModeBossVictory(game) {
+  if (game.boss && game.boss._victorySettled) return;
   if (onExtraModeBossCleared(game)) {
     return;
   }
+  if (game.boss) game.boss._victorySettled = true;
 
   const policy = getModePolicy(game);
 
@@ -264,6 +279,7 @@ export function settleModeBossVictory(game) {
     }
   }
 
+  game.saveSystem?.flush?.();
   game.scoring.lastSummary = summary;
   game.scoring.revealTimer = 0;
   game.scoring.revealSkipped = false;

@@ -306,7 +306,7 @@ export function updateGoatBrain(game, e, index, dt) {
     } else if (e.aiState === 'windup') {
       e.vx = 0;
       e.stateTimer -= dt;
-      if (game.nextFxRandom() < 0.35) game.particles.spawnDust(e.x - e.facing * 12, e.y, 1);
+      if (game.nextFxRandom() < 1 - Math.pow(0.65, dt * 60)) game.particles.spawnDust(e.x - e.facing * 12, e.y, 1);
       if (e.stateTimer <= 0) {
         e.aiState = 'charging';
         e.stateTimer = GOAT_CFG.CHARGE_MAX_TIME;
@@ -316,7 +316,7 @@ export function updateGoatBrain(game, e, index, dt) {
       e.vx = e.facing * GOAT_CFG.CHARGE_SPEED;
       e.x += e.vx * dt;
       e.stateTimer -= dt;
-      if (game.nextFxRandom() < 0.4) game.particles.spawnDust(e.x - e.facing * 16, e.y, 1);
+      if (game.nextFxRandom() < 1 - Math.pow(0.6, dt * 60)) game.particles.spawnDust(e.x - e.facing * 16, e.y, 1);
 
       // Hit player?
       if (Math.abs(e.x - p.x) < 42 - (22 - game._playerHurtBox().halfW) && Math.abs(e.y - p.y) < 55) {
@@ -344,8 +344,9 @@ export function updateGoatBrain(game, e, index, dt) {
           }
         }
       }
-      const leftBound = game.activeLockEncounter ? game.activeLockEncounter.lockCamX + 46 : game.camX + 24;
-      const rightBound = game.activeLockEncounter ? game.activeLockEncounter.lockCamX + VIEW_WIDTH - 46 : game.stageLength - 32;
+      const isEndless = game.mode?.type === 'endless';
+      const leftBound = isEndless ? 24 : (game.activeLockEncounter ? game.activeLockEncounter.lockCamX + 46 : game.camX + 24);
+      const rightBound = isEndless ? VIEW_WIDTH - 28 : (game.activeLockEncounter ? game.activeLockEncounter.lockCamX + VIEW_WIDTH - 46 : game.stageLength - 32);
       if (!hitObstacle && (e.x <= leftBound || e.x >= rightBound)) {
         hitObstacle = true;
       }
@@ -373,7 +374,7 @@ export function updateGoatBrain(game, e, index, dt) {
       }
       return true;
     } else if (e.aiState === 'skid') {
-      e.vx *= 0.88;
+      e.vx *= Math.pow(0.88, dt * 60);
       e.x += e.vx * dt;
       e.stateTimer -= dt;
       if (e.stateTimer <= 0) {
@@ -540,14 +541,25 @@ function drawWizardProps(ctx, e, sx, time, hasArt) {
   ctx.restore();
 }
 
+const _bubbleCandidates = [];
+const _bubbleSet = new Set();
+
 export function renderGoatOverlays(ctx, game) {
-  // W4-M5.2: only the top-N bubbles (priority first, then freshest) are drawn
-  const bubbleSet = new Set(
-    game.enemies
-      .filter((e) => e.bleatTimer > 0 && e.bleatText)
-      .sort((a, b) => (b.bleatPriority || 0) - (a.bleatPriority || 0) || b.bleatTimer - a.bleatTimer)
-      .slice(0, MAX_BUBBLES_ON_SCREEN),
-  );
+  // W4-M5.2: only the top-N bubbles (priority first, then freshest) are drawn; reuse collections to avoid per-frame allocs
+  _bubbleCandidates.length = 0;
+  _bubbleSet.clear();
+  for (let i = 0; i < game.enemies.length; i++) {
+    const e = game.enemies[i];
+    if (e.bleatTimer > 0 && e.bleatText) _bubbleCandidates.push(e);
+  }
+  if (_bubbleCandidates.length > 0) {
+    if (_bubbleCandidates.length > MAX_BUBBLES_ON_SCREEN) {
+      _bubbleCandidates.sort((a, b) => (b.bleatPriority || 0) - (a.bleatPriority || 0) || b.bleatTimer - a.bleatTimer);
+    }
+    const n = Math.min(_bubbleCandidates.length, MAX_BUBBLES_ON_SCREEN);
+    for (let i = 0; i < n; i++) _bubbleSet.add(_bubbleCandidates[i]);
+  }
+  const bubbleSet = _bubbleSet;
   for (const e of game.enemies) {
     const sx = Math.floor(e.x - game.camX);
     if (sx < -80 || sx > VIEW_WIDTH + 80) continue;

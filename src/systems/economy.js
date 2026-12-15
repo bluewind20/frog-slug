@@ -116,7 +116,8 @@ export function collectTadpoleCoin(game, pk) {
   }
   if (game.save && game.mode?.type !== 'boss_rush') {
     game.save.coins = (game.save.coins || 0) + gain;
-    game.saveSystem?.persist();
+    if (game.saveSystem?.persistDeferred) game.saveSystem.persistDeferred();
+    else game.saveSystem?.persist();
   }
   game.audio?.playPickup(false);
   game.particles?.spawnHitSparks(pk.x, pk.y - 16, '#ffe55c', 6);

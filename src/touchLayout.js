@@ -44,6 +44,21 @@ export function initTouchLayout() {
   if (gear) gear.addEventListener('click', (ev) => { ev.stopPropagation(); setOpen(!isOpen()); });
   if (backdrop) backdrop.addEventListener('click', (ev) => { ev.stopPropagation(); setOpen(false); });
 
+  // Prevent PAUSE button inside open touch menu from resuming gameplay behind the open menu
+  const pauseBtn = panel && panel.querySelector('#btn-pause');
+  if (pauseBtn) {
+    pauseBtn.addEventListener('click', (ev) => {
+      if (!isOpen()) return;
+      ev.stopImmediatePropagation();
+      ev.preventDefault();
+      pausedByMenu = false;
+      setOpen(false, true);
+      const g = window.__FROG_SLUG__;
+      if (g && g.state === 'paused') g.togglePause();
+      pauseBtn.blur();
+    }, { capture: true });
+  }
+
   // 重开本关（等价 R 键）
   if (panel) {
     const rb = document.createElement('button');

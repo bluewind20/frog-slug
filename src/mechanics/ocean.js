@@ -86,7 +86,7 @@ const oceanMechanic = {
       if (Math.abs(tiltFactor) > 0.15) {
         pr.vx += tiltFactor * OCEAN_MECH_CFG.BARREL_SLIDE_ACCEL * dt;
       } else {
-        pr.vx *= 0.94;
+        pr.vx *= Math.pow(0.94, dt * 60);
       }
       pr.vx = Math.max(-260, Math.min(260, pr.vx));
       pr.x += pr.vx * dt;

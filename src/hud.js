@@ -687,10 +687,11 @@ export function renderHud(ctx, game) {
     }
   }
 
-  // Top-center Mission Timer, Stage Badge & Real-Time Mission Progress Bar
+  // Top-center Mission Timer (or Endless Wave Badge), Stage Badge & Real-Time Mission Progress Bar
   const isEndless = game.mode?.type === 'endless';
   const hardActive = isHardModeActive(game);
-  drawOutlinedText(ctx, String(Math.ceil(timer)).padStart(2, '0'), VIEW_WIDTH / 2, 40, '900 32px Impact, Consolas, monospace', '#ffd93d', '#1c0b00', 6, 'center');
+  const topCenterMain = isEndless ? `W${String(game.mode?.endless?.wave || 1).padStart(2, '0')}` : String(Math.ceil(timer)).padStart(2, '0');
+  drawOutlinedText(ctx, topCenterMain, VIEW_WIDTH / 2, 40, '900 32px Impact, Consolas, monospace', isEndless ? '#8eff6b' : '#ffd93d', '#1c0b00', 6, 'center');
   drawOutlinedText(
     ctx,
     isEndless ? '无尽羊潮 · 守卫蛙村' : `M${stage.missionNum}/8 · ${stage.name}`,
@@ -1072,7 +1073,8 @@ export function renderOverlayScreen(ctx, mode, game) {
   const nextStage = hasNext ? STAGES[game.stageIndex + 1] : null;
 
   if (mode === 'paused') {
-    drawOutlinedText(ctx, 'PAUSED · 游戏暂停', VIEW_WIDTH / 2, VIEW_HEIGHT / 2 - 22, '900 44px Impact, "Microsoft YaHei", sans-serif', '#ffe56b', '#000', 7, 'center');
+    const title = game.autoPaused ? 'AUTO PAUSED · 已自动暂停' : 'PAUSED · 游戏暂停';
+    drawOutlinedText(ctx, title, VIEW_WIDTH / 2, VIEW_HEIGHT / 2 - 22, '900 44px Impact, "Microsoft YaHei", sans-serif', '#ffe56b', '#000', 7, 'center');
     drawOutlinedText(ctx, game.input?.touchMode ? '点击屏幕继续游戏 · 点齿轮「选关」返回标题' : game.mode?.type === 'arcade' ? '按 P / ESC 继续游戏 · 点击右上角「选关」放弃街机' : '按 P / ESC 继续游戏 · 按 R 重开本关 · 点击右上角「选关」返回标题', VIEW_WIDTH / 2, VIEW_HEIGHT / 2 + 30, '700 17px "Microsoft YaHei", sans-serif', '#e4edf5', '#000', 4, 'center');
   } else if (mode === 'victory' && game.mode?.type === 'arcade' && game.scoring?.lastSummary?.arcadeTally) {
     const titleText = hasNext ? `MISSION ${stage.missionNum} COMPLETE!` : 'ALL 8 MISSIONS COMPLETE!!';

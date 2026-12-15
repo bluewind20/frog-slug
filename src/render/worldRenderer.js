@@ -232,6 +232,8 @@ function _renderBackground(game, ctx, iso = {}) {
     for (let t = startTile; t <= startTile + 2; t++) {
       const dx = Math.floor(t * tileW - scroll);
       ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'medium';
       if (Math.abs(t) % 2 === 1) {
         ctx.translate(dx + tileW, 0);
         ctx.scale(-1, 1);
@@ -249,6 +251,8 @@ function _renderBackground(game, ctx, iso = {}) {
     for (let t = startTile; t <= startTile + 2; t++) {
       const dx = Math.floor(t * tileW - game.camX);
       ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'medium';
       if (Math.abs(t) % 2 === 1) {
         ctx.translate(dx + tileW, 0);
         ctx.scale(-1, 1);
@@ -1111,16 +1115,22 @@ function _renderPlayer(game, ctx, iso = {}) {
 
   if (p.tongueAnim > 0) {
     ctx.save();
+    const tipX = sx + p.tongueDir * 96;
+    const tipY = p.y - 46;
     ctx.strokeStyle = '#5c0c2a';
     ctx.lineWidth = 12;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(sx + p.tongueDir * 14, p.y - 52);
-    ctx.lineTo(sx + p.tongueDir * 82, p.y - 46);
+    ctx.lineTo(tipX, tipY);
     ctx.stroke();
     ctx.strokeStyle = '#ff5e9c';
     ctx.lineWidth = 7;
     ctx.stroke();
+    ctx.fillStyle = '#ffc2dc';
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 5, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 

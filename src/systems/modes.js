@@ -133,8 +133,13 @@ export function startEndlessMode(game) {
     gameOver: false,
   };
   game._startStageInternal(0, false);
-  // Lock into a 1-screen village defense arena
+  game.assets?.preloadVillage?.();
+  // Lock into a 1-screen village defense arena (disable stage encounters, set-pieces & idle skits)
   game.encounters.forEach((e) => { e.triggered = true; e.cleared = true; });
+  game.setPieces = [];
+  game.idleSkitDefs = [];
+  game.skits = [];
+  game.skitProps = [];
   game.enemies = [];
   game.pendingSpawns = [];
   game.camX = 0;

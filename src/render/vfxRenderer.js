@@ -2604,6 +2604,8 @@ export function renderPanoramicBackdrop(ctx, img, progress = 0.5, opts = {}) {
   const rotateRad = opts.rotateRad || 0;
 
   ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'medium';
   if (alpha < 1) ctx.globalAlpha = alpha;
 
   if (Math.abs(rotateRad) > 0.0005) {

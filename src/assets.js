@@ -63,8 +63,6 @@ const ASSET_MANIFEST = {
   art2_cart_2: './assets/sprites/art2/cart_2.webp',
   art2_cosmetic_beanie: './assets/sprites/art2/cosmetic_beanie.webp',
   art2_cosmetic_crowncap: './assets/sprites/art2/cosmetic_crowncap.webp',
-  art2_cosmetic_partyhat: './assets/sprites/art2/cosmetic_partyhat.webp',
-  art2_cosmetic_turban: './assets/sprites/art2/cosmetic_turban.webp',
   art2_frost_vent_0: './assets/sprites/art2/frost_vent_0.webp',
   art2_frost_vent_1: './assets/sprites/art2/frost_vent_1.webp',
   art2_ice_shell: './assets/sprites/art2/ice_shell.webp',
@@ -113,7 +111,6 @@ const ASSET_MANIFEST = {
   art2_weak_core: './assets/sprites/art2/weak_core.webp',
   art2_wizard_goat_0: './assets/sprites/art2/wizard_goat_0.webp',
   art2_wizard_goat_1: './assets/sprites/art2/wizard_goat_1.webp',
-  art2_wreck: './assets/sprites/art2/wreck.webp',
   bgS7CabinFar: './assets/bg/bg_s7_cabin_far.webp',
   bgS5DeckStrip: './assets/bg/bg_s5_deck_strip.webp',
   bgZonePipeFar: './assets/bg/bg_zone_pipe_far.webp',
@@ -801,12 +798,31 @@ export function useMobileAssets() {
 
 if (typeof window !== 'undefined') window.useMobileAssets = useMobileAssets;
 
+// Large non-initial stage backgrounds, village backdrops & comic panels are loaded lazily on demand
+// (cuts ~110+ MiB of decoded RGBA from startup while keeping Title, M1 & all gameplay sprites instant).
+const STAGE_LAZY_BG_KEYS = [
+  [], // Stage 0 (Valley): eager
+  ['bgS2Far', 'bgS2Mid', 'bgS2WormFar', 'bgS2WormMid', 'bgS2TunnelFar'],
+  ['bgS3Far', 'bgS3Mid', 'bgS3RiverFar', 'bgZonePipeFar'],
+  ['bgS4Far', 'bgS4Mid', 'bgS4MineFar', 'bgZoneCrystalFar'],
+  ['bgS5Far', 'bgS5Mid', 'bgS5StormFar', 'bgS5DeckStrip', 'bgS5KeelFar'],
+  ['bgS6Far', 'bgS6Mid', 'bgS6WhaleFar', 'bgS6WhaleMid', 'bgBoss6Whale', 'bgZoneIcecaveFar'],
+  ['bgS7Far', 'bgS7Mid', 'bgS7FreefallFar', 'bgS7CabinFar'],
+  ['bgS8Far', 'bgS8Mid', 'bgS8StationFar'],
+];
+const VILLAGE_LAZY_BG_KEYS = ['bgVillageRuinFar', 'bgVillageRebuiltFar'];
+const LAZY_ASSET_KEYS = new Set([
+  ...STAGE_LAZY_BG_KEYS.flat(),
+  ...VILLAGE_LAZY_BG_KEYS,
+  ...Object.keys(ASSET_MANIFEST).filter((k) => k.startsWith('comic')),
+]);
+
 export async function loadAllAssets(onProgress) {
-  const entries = Object.entries(ASSET_MANIFEST);
-  const loaded = {};
-  let count = 0;
+  const loaded = Object.create(null);
+  const urlPromises = new Map();
   let mobileMap = null;
-  if (useMobileAssets() && window.SW_DIST === true) { // dist build only (dev root has no @m variants)
+  const lowMem = useMobileAssets();
+  if (lowMem && window.SW_DIST === true) { // dist build only (dev root has no @m variants)
     try {
       const r = await fetch('./assets/mobile_scale.json');
       if (r.ok) mobileMap = await r.json();
@@ -814,25 +830,94 @@ export async function loadAllAssets(onProgress) {
     if (mobileMap) patchDrawImageForMobile();
   }
 
-  await Promise.all(
-    entries.map(async ([key, src]) => {
-      const logical = mobileMap && mobileMap[src];
-      // @m 失败（例如 SW 按原图包预缓存后设备才被标 lowperf，离线时 @m 不在缓存里）→ 退回原图；
-      // _kx/_ky 按实际像素算，原图得到 1.0，绘制仍正确。
-      const img = logical
-        ? await loadImage(src.replace(/\.webp$/, '@m.webp')).catch(() => loadImage(src))
-        : await loadImage(src);
-      if (logical) {
+  function loadResolved(src) {
+    let p = urlPromises.get(src);
+    if (p) return p;
+    const logical = mobileMap && mobileMap[src];
+    // @m 失败（例如 SW 按原图包预缓存后设备才被标 lowperf，离线时 @m 不在缓存里）→ 退回原图；
+    // _kx/_ky 按实际像素算，原图得到 1.0，绘制仍正确。
+    p = (logical
+      ? loadImage(src.replace(/\.webp$/, '@m.webp')).catch(() => loadImage(src))
+      : loadImage(src)
+    ).then((img) => {
+      if (logical && !img._logicalPatched) {
+        img._logicalPatched = true;
         img._kx = img.naturalWidth / logical[0];
         img._ky = img.naturalHeight / logical[1];
         Object.defineProperty(img, 'width', { value: logical[0] });
         Object.defineProperty(img, 'height', { value: logical[1] });
       }
+      return img;
+    });
+    urlPromises.set(src, p);
+    return p;
+  }
+
+  function ensureKey(key) {
+    if (loaded[key]) return Promise.resolve(loaded[key]);
+    const src = ASSET_MANIFEST[key];
+    if (!src) return Promise.resolve(null);
+    return loadResolved(src)
+      .then((img) => {
+        loaded[key] = img;
+        return img;
+      })
+      .catch(() => null);
+  }
+
+  const eagerEntries = Object.entries(ASSET_MANIFEST).filter(([key]) => !LAZY_ASSET_KEYS.has(key));
+  let count = 0;
+  let cursor = 0;
+  const CONCURRENCY = 16;
+  const worker = async () => {
+    while (cursor < eagerEntries.length) {
+      const [key, src] = eagerEntries[cursor++];
+      const img = await loadResolved(src);
       loaded[key] = img;
       count += 1;
-      if (onProgress) onProgress(count / entries.length, key);
-    })
-  );
+      if (onProgress) onProgress(count / eagerEntries.length, key);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, eagerEntries.length) }, worker));
+
+  const imagesProxy = new Proxy(loaded, {
+    get(target, prop) {
+      if (prop in target) return target[prop];
+      if (typeof prop === 'string' && prop in ASSET_MANIFEST) {
+        ensureKey(prop);
+        return null;
+      }
+      return target[prop];
+    },
+  });
+
+  function preloadKeys(keys) {
+    if (!Array.isArray(keys)) return Promise.resolve([]);
+    return Promise.all(keys.map((k) => ensureKey(k)));
+  }
+
+  function preloadStage(stageIndex, { prefetchNext = false } = {}) {
+    const cur = STAGE_LAZY_BG_KEYS[stageIndex] || [];
+    const next = prefetchNext ? (STAGE_LAZY_BG_KEYS[stageIndex + 1] || []) : [];
+    if (lowMem) {
+      // On low-memory devices, release decoded lazy BGs from distant stages to cap RAM across 8-stage runs
+      const keep = new Set([...cur, ...next]);
+      for (let i = 1; i < STAGE_LAZY_BG_KEYS.length; i++) {
+        for (const k of STAGE_LAZY_BG_KEYS[i]) {
+          if (!keep.has(k) && loaded[k]) {
+            const src = ASSET_MANIFEST[k];
+            delete loaded[k];
+            if (src) urlPromises.delete(src);
+          }
+        }
+      }
+    }
+    return preloadKeys(cur.concat(next));
+  }
+
+  function preloadVillage() {
+    return preloadKeys(VILLAGE_LAZY_BG_KEYS);
+  }
 
   // Lazy-generated white-flash silhouette cache for crisp hit-flash feedback on ANY sprite
   const flashCache = Object.create(null);
@@ -857,11 +942,18 @@ export async function loadAllAssets(onProgress) {
   const flashProxy = new Proxy(flashCache, {
     get(_target, prop) {
       if (typeof prop === 'string') {
-        return getFlash(prop) || loaded[prop] || null;
+        return getFlash(prop) || imagesProxy[prop] || null;
       }
       return undefined;
     },
   });
 
-  return { images: loaded, flash: flashProxy, getFlash };
+  return {
+    images: imagesProxy,
+    flash: flashProxy,
+    getFlash,
+    preloadKeys,
+    preloadStage,
+    preloadVillage,
+  };
 }

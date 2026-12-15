@@ -268,7 +268,7 @@ export function updateBossParts(game, dt) {
       d.rot += d.vr * dt;
       if (d.y > GROUND_Y - 6) {
         d.y = GROUND_Y - 6;
-        if (!d.bounced) { d.bounced = true; d.vy *= -0.3; d.vx *= 0.5; d.vr *= 0.5; } else { d.vy = 0; d.vx *= 0.8; d.vr *= 0.6; }
+        if (!d.bounced) { d.bounced = true; d.vy *= -0.3; d.vx *= 0.5; d.vr *= 0.5; } else { d.vy = 0; d.vx *= Math.pow(0.8, dt * 60); d.vr *= Math.pow(0.6, dt * 60); }
       }
     }
   }

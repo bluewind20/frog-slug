@@ -114,6 +114,17 @@ function mergeSave(raw) {
 export class SaveManager {
   constructor() {
     this.data = this.load();
+    this._dirty = false;
+    this._flushTimer = null;
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => this.flush());
+      window.addEventListener('beforeunload', () => this.flush());
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') this.flush();
+      });
+    }
   }
 
   load() {
@@ -158,7 +169,32 @@ export class SaveManager {
   }
 
   persist() {
+    this._dirty = false;
+    if (this._flushTimer) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+    }
     this._writeRaw(this.data);
+  }
+
+  persistDeferred(delayMs = 800) {
+    this._dirty = true;
+    if (this._flushTimer) return;
+    this._flushTimer = setTimeout(() => {
+      this._flushTimer = null;
+      if (this._dirty) this.persist();
+    }, delayMs);
+  }
+
+  flush() {
+    if (this._flushTimer) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+    }
+    if (this._dirty) {
+      this._dirty = false;
+      this._writeRaw(this.data);
+    }
   }
 
   setSetting(key, value) {
@@ -172,7 +208,7 @@ export class SaveManager {
   setHighScore(score) {
     if (score > this.data.highScore) {
       this.data.highScore = score;
-      this.persist();
+      this.persistDeferred();
     }
   }
 
@@ -196,7 +232,7 @@ export class SaveManager {
 
   incStat(key, delta = 1) {
     this.data.stats[key] = (this.data.stats[key] || 0) + delta;
-    this.persist();
+    this.persistDeferred();
   }
 
   getStageRecord(stageId) {

@@ -19,6 +19,7 @@ export class InputManager {
     this.mouseX = -1;
     this.mouseY = -1;
     this.usingMouseAim = false;
+    this._lastMouseAt = 0;
     this._lastTouchDown = 0;
     this.keyScheme = 'classic'; // 'classic' | 'simple'
 
@@ -30,7 +31,8 @@ export class InputManager {
         this.justPressed.add(e.code);
       }
       this.down.add(e.code);
-      if (['KeyJ', 'KeyZ', 'KeyA', 'KeyD', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+      // Movement keys (WASD/Arrows) coexist with mouse aim; only pure-keyboard fire after mouse idle reverts to keyboard aim
+      if (['KeyJ', 'KeyZ'].includes(e.code) && !this.mouseDownLeft && (performance.now() - this._lastMouseAt > 2500)) {
         this.usingMouseAim = false;
       }
     };
@@ -58,10 +60,22 @@ export class InputManager {
       };
     };
 
+    const isTouchCompat = (e) =>
+      (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) ||
+      (this._lastTouchDown && performance.now() - this._lastTouchDown < 800);
+
     this._onMouseMove = (e) => {
       const pt = toCanvasCoords(e);
+      if (!isTouchCompat(e) && this.inBattle && this.mouseX >= 0 && Math.hypot(pt.x - this.mouseX, pt.y - this.mouseY) >= 4) {
+        this.usingMouseAim = true;
+        this._lastMouseAt = performance.now();
+      }
       this.mouseX = pt.x;
       this.mouseY = pt.y;
+    };
+
+    this._onMouseLeave = () => {
+      if (!this.mouseDownLeft) this.usingMouseAim = false;
     };
 
     this._onMouseDown = (e) => {
@@ -76,9 +90,10 @@ export class InputManager {
         }
         this.mouseDownLeft = true;
         // #1: compat mouse events synthesized from a touch must not switch to mouse aim
-        const fromTouch = (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) ||
-          (this._lastTouchDown && performance.now() - this._lastTouchDown < 800);
-        if (!fromTouch) this.usingMouseAim = true;
+        if (!isTouchCompat(e)) {
+          this.usingMouseAim = true;
+          this._lastMouseAt = performance.now();
+        }
       } else if (e.button === 1) {
         e.preventDefault();
         if (!this.mouseDownMiddle) this.mouseJustMiddle = true;
@@ -102,6 +117,7 @@ export class InputManager {
     window.addEventListener('keyup', this._onKeyUp);
     window.addEventListener('blur', this._onBlur);
     canvas.addEventListener('mousemove', this._onMouseMove);
+    canvas.addEventListener('mouseleave', this._onMouseLeave);
     canvas.addEventListener('mousedown', this._onMouseDown);
     canvas.addEventListener('auxclick', this._onAuxClick);
     window.addEventListener('mouseup', this._onMouseUp);

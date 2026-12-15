@@ -118,6 +118,7 @@ export function startComicCutscene(game, comicKey, onDone) {
     if (onDone) onDone();
     return false;
   }
+  game.assets?.preloadKeys?.(comic.panels.map((p) => p.artKey).filter(Boolean));
   game.narrative = {
     active: true,
     comicKey,
@@ -239,6 +240,8 @@ export function renderComicCutscene(ctx, game) {
     if (artImg) {
       // Full-bleed comic panel illustration (aspect-preserving cover crop)
       ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'medium';
       ctx.beginPath();
       ctx.rect(x + 2, y + 2, pw - 4, ph - 4);
       ctx.clip();

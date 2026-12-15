@@ -91,7 +91,8 @@ export function recordEnemyKillCodex(game, enemyType) {
     game.save.codex.enemies.push(enemyType);
   }
   game.save.codex.enemyKills[enemyType] = (game.save.codex.enemyKills[enemyType] || 0) + 1;
-  game.saveSystem?.persist();
+  if (game.saveSystem?.persistDeferred) game.saveSystem.persistDeferred();
+  else game.saveSystem?.persist();
 }
 
 export function getStageCollectible(stageId) {

@@ -516,9 +516,10 @@ export function updateTongue(game, dt) {
     p.vx += moveDir * tx * tangSign * TONGUE_CFG.SWING_TANGENTIAL_ACCEL * dt;
     p.vy += moveDir * ty * tangSign * TONGUE_CFG.SWING_TANGENTIAL_ACCEL * dt;
 
-    // Gentle damping
-    p.vx *= 0.995;
-    p.vy *= 0.995;
+    // Gentle damping (frame-rate independent)
+    const swingDamp = Math.pow(0.995, dt * 60);
+    p.vx *= swingDamp;
+    p.vy *= swingDamp;
 
     p.x += p.vx * dt;
     p.y += p.vy * dt;
