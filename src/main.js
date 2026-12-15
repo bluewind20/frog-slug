@@ -99,7 +99,8 @@ const MAX_RENDER_SCALE = IS_TOUCH_DEV ? PERF_TIERS[0] : 3;
 function naturalScale() {
   const rect = canvas.getBoundingClientRect();
   if (rect.width < 2 || rect.height < 2) return 0;
-  return (rect.width * (window.devicePixelRatio || 1)) / VIEW_WIDTH;
+  const visualW = document.body.classList.contains('force-landscape') ? rect.height : rect.width;
+  return (visualW * (window.devicePixelRatio || 1)) / VIEW_WIDTH;
 }
 const governor = createPerfGovernor({
   enabled: IS_TOUCH_DEV,
@@ -404,18 +405,23 @@ async function boot() {
     });
   }
 
-  // Auto-pause active gameplay and suspend audio on tab hide or window blur
+  // Auto-pause active gameplay and suspend audio on tab hide (and desktop window blur).
+  // Touch devices (e.g. iPadOS Chrome/Safari WKWebView) emit spurious window.blur during edge touches,
+  // notifications, system gestures, and browser bar transitions while still visible, so touch only
+  // auto-pauses when actually backgrounded (visibilityState === 'hidden').
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       game.pauseForBackground();
       game.saveSystem?.flush?.();
     }
   });
-  window.addEventListener('blur', () => {
-    if (game.state === 'playing') {
-      game.pauseForBackground();
-    }
-  });
+  if (!IS_TOUCH_DEV) {
+    window.addEventListener('blur', () => {
+      if (game.state === 'playing') {
+        game.pauseForBackground();
+      }
+    });
+  }
 
   let lastTs = performance.now();
   let consecutiveFrameErrors = 0;

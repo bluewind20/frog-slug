@@ -8,8 +8,20 @@ import { installUpdateButton, currentCacheVersion } from './appUpdate.js';
 
 const TOUCH_DEFAULTS_KEY = 'frogslug_touch_defaults_v1';
 const STICK_HINT_KEY = 'frogslug_stick_hint_v1'; // 触屏浮摇杆首次引导已阅标记
+const LANDSCAPE_KEY = 'frogslug_landscape_mode_v1'; // 触屏「横屏显示」设置缓存
 const STICK_HINT_DURATION_SEC = 3.0;             // 新档 M1 战役浮摇杆虚影引导时长(s)
 const BATTLE_STATES = new Set(['playing', 'paused']);
+const isIOSDevice = () => {
+  const ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+  return /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && ((typeof navigator !== 'undefined' && navigator.maxTouchPoints) || 0) > 1);
+};
+const isStandaloneApp = () => {
+  try {
+    return !!(window.matchMedia('(display-mode: fullscreen)').matches ||
+      window.matchMedia('(display-mode: standalone)').matches ||
+      navigator.standalone);
+  } catch (e) { return false; }
+};
 
 export function initTouchLayout() {
   if (!IS_TOUCH_DEV) return;
@@ -43,7 +55,7 @@ export function initTouchLayout() {
     el.addEventListener('mousedown', swallow);
     el.addEventListener('pointerdown', swallow);
   });
-  if (gear) gear.addEventListener('click', (ev) => { ev.stopPropagation(); setOpen(!isOpen()); });
+  if (gear) gear.addEventListener('click', (ev) => { ev.stopPropagation(); setOpen(!isOpen()); gear.blur(); });
   if (backdrop) backdrop.addEventListener('click', (ev) => { ev.stopPropagation(); setOpen(false); });
 
   // Prevent PAUSE button inside open touch menu from resuming gameplay behind the open menu
@@ -103,12 +115,60 @@ export function initTouchLayout() {
   let stickHintDone = false;
   try { stickHintDone = localStorage.getItem(STICK_HINT_KEY) === '1'; } catch (e) { stickHintDone = true; }
   let stickHintStart = 0;
+  // 横屏显示设置：默认关闭（竖屏不再弹阻塞提示）；开启后尝试系统锁横屏，若仍为竖屏视口则自动软件顺时针旋转 90° 横屏显示。
+  let landscapeMode = false;
+  try { landscapeMode = localStorage.getItem(LANDSCAPE_KEY) === '1'; } catch (e) { landscapeMode = false; }
+  let landscapeBtn = null;
+  const syncLandscapeLayout = () => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const active = landscapeMode && h > w;
+    document.body.classList.toggle('force-landscape', active);
+    if (active) {
+      document.body.style.setProperty('--lvw', `${h}px`);
+      document.body.style.setProperty('--lvh', `${w}px`);
+    } else {
+      document.body.style.removeProperty('--lvw');
+      document.body.style.removeProperty('--lvh');
+    }
+    if (landscapeBtn) landscapeBtn.textContent = landscapeMode ? '横屏显示: 开' : '横屏显示: 关';
+  };
+  const applyLandscapeSetting = (enabled, fromUser = false) => {
+    landscapeMode = !!enabled;
+    try { localStorage.setItem(LANDSCAPE_KEY, landscapeMode ? '1' : '0'); } catch (e) { /* ignore */ }
+    const g = window.__FROG_SLUG__;
+    if (g && g.saveSystem) g.saveSystem.setSetting('landscapeMode', landscapeMode);
+    if (fromUser) {
+      try {
+        if (landscapeMode) {
+          const p = screen.orientation?.lock?.('landscape');
+          if (p && p.catch) p.catch(() => {});
+        } else {
+          screen.orientation?.unlock?.();
+        }
+      } catch (e) { /* ignore */ }
+    }
+    syncLandscapeLayout();
+    window.dispatchEvent(new Event('resize'));
+  };
+  syncLandscapeLayout();
+  window.addEventListener('resize', syncLandscapeLayout);
+  window.addEventListener('orientationchange', () => { syncLandscapeLayout(); setTimeout(syncLandscapeLayout, 180); });
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', syncLandscapeLayout);
+
   let defaultsDone = false;
   setInterval(() => {
     const g = window.__FROG_SLUG__;
     if (!g) return;
     if (!defaultsDone) {
       defaultsDone = true;
+      let hasStoredLandscape = false;
+      try { hasStoredLandscape = localStorage.getItem(LANDSCAPE_KEY) !== null; } catch (e) { hasStoredLandscape = false; }
+      if (!hasStoredLandscape && g.save?.settings?.landscapeMode !== undefined) {
+        applyLandscapeSetting(Boolean(g.save.settings.landscapeMode), false);
+      } else if (g.saveSystem && Boolean(g.save?.settings?.landscapeMode) !== landscapeMode) {
+        g.saveSystem.setSetting('landscapeMode', landscapeMode);
+      }
       let applied = false;
       try { applied = !!localStorage.getItem(TOUCH_DEFAULTS_KEY); } catch (e) { applied = true; }
       if (!applied) {
@@ -155,32 +215,62 @@ export function initTouchLayout() {
     stickHint.classList.toggle('show', showHint);
   }, 100);
 
-  // 全屏：首次触摸自动进；被系统/返回手势退出后，下次触摸再进；菜单里手动“退出全屏”后不再自动进。
+  // 全屏：安卓浏览器首次触摸自动进（解决顶部白条）；iPad/iOS 或独立 PWA 不在每次触摸上强行反复请求全屏，
+  // 避免 WKWebView/Safari 全屏过渡触发意外失焦或卡顿；菜单里手动「全屏」按钮仍随时可用。
   let userExited = false;
+  let fsFailed = false;
+  let lastFsAttempt = 0;
   const isFs = () => !!(document.fullscreenElement || document.webkitFullscreenElement);
-  const enterFs = () => {
-    try {
-      const el = document.documentElement;
-      const p = (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' });
-      if (p && p.catch) p.catch(() => {});
-    } catch (e) { /* ignore */ }
-    try {
-      const p = screen.orientation?.lock?.('landscape');
-      if (p && p.catch) p.catch(() => {});
-    } catch (e) { /* ignore */ }
+  const enterFs = (manual = false) => {
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    const enabled = document.fullscreenEnabled !== false && document.webkitFullscreenEnabled !== false;
+    if (req && enabled && (manual || !fsFailed)) {
+      try {
+        const p = req.call(el, { navigationUI: 'hide' });
+        if (p && p.catch) p.catch(() => { if (!manual) fsFailed = true; });
+      } catch (e) {
+        if (!manual) fsFailed = true;
+      }
+    }
+    if (landscapeMode) {
+      try {
+        const p = screen.orientation?.lock?.('landscape');
+        if (p && p.catch) p.catch(() => {});
+      } catch (e) { /* ignore */ }
+    }
   };
-  const autoFs = () => { if (!userExited && !isFs()) enterFs(); };
+  const autoFs = () => {
+    if (userExited || fsFailed || isFs() || isIOSDevice() || isStandaloneApp()) return;
+    const now = performance.now();
+    if (now - lastFsAttempt < 1200) return;
+    lastFsAttempt = now;
+    enterFs(false);
+  };
   window.addEventListener('pointerdown', autoFs, true);
   window.addEventListener('touchstart', autoFs, true);
 
   if (panel) {
+    // 横屏显示开关（替代阻塞全屏的「请把手机横过来」提示）
+    landscapeBtn = document.createElement('button');
+    landscapeBtn.id = 'btn-landscape'; landscapeBtn.type = 'button'; landscapeBtn.className = 'mini-btn';
+    landscapeBtn.textContent = landscapeMode ? '横屏显示: 开' : '横屏显示: 关';
+    landscapeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      applyLandscapeSetting(!landscapeMode, true);
+      landscapeBtn.blur();
+      fill();
+    });
+    panel.appendChild(landscapeBtn);
+
     const fb = document.createElement('button');
     fb.id = 'btn-fullscreen'; fb.type = 'button'; fb.className = 'mini-btn';
     const label = () => { fb.textContent = isFs() ? '退出全屏' : '全屏'; };
     fb.addEventListener('click', (ev) => {
       ev.stopPropagation();
       if (isFs()) { userExited = true; (document.exitFullscreen || document.webkitExitFullscreen)?.call(document); }
-      else { userExited = false; enterFs(); }
+      else { userExited = false; fsFailed = false; enterFs(true); }
+      fb.blur();
     });
     document.addEventListener('fullscreenchange', label);
     document.addEventListener('webkitfullscreenchange', label);
@@ -242,7 +332,8 @@ export function initTouchLayout() {
       const cs = getComputedStyle(probe);
       const sa = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map((x) => parseInt(x, 10) || 0).join('/');
       const vv = window.visualViewport;
-      diag.textContent = `版本 ${ver || '无缓存'} · ${mode()} · 全屏:${isFs() ? '是' : '否'} · ` +
+      const rotTag = document.body.classList.contains('force-landscape') ? '(旋转)' : '';
+      diag.textContent = `版本 ${ver || '无缓存'} · ${mode()} · 全屏:${isFs() ? '是' : '否'} · 横屏:${landscapeMode ? '开' : '关'}${rotTag} · ` +
         `视口 ${innerWidth}×${innerHeight}${vv ? ` (vv ${Math.round(vv.width)}×${Math.round(vv.height)}+${Math.round(vv.offsetTop)})` : ''} ` +
         `屏 ${screen.width}×${screen.height} @${devicePixelRatio} · 安全区 ${sa}` + perfDiag() + audioDiag();
     };

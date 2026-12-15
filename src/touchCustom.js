@@ -45,6 +45,8 @@ function applyAll() {
   for (const n of Object.keys(NAMES)) applyOne(n);
 }
 
+const isRotated = () => document.body.classList.contains('force-landscape');
+
 // 把键钳在视口内（仅对有存档偏移的键；不可见键 rect 为 0 则跳过）
 function clampOne(n) {
   const b = layout.buttons[n], el = btnEl(n);
@@ -52,8 +54,13 @@ function clampOne(n) {
   const r = el.getBoundingClientRect();
   if (!r.width) return;
   let ax = 0, ay = 0;
-  if (r.left < 0) ax = -r.left; else if (r.right > innerWidth) ax = innerWidth - r.right;
-  if (r.top < 0) ay = -r.top; else if (r.bottom > innerHeight) ay = innerHeight - r.bottom;
+  if (isRotated()) {
+    if (r.top < 0) ax = -r.top; else if (r.bottom > innerHeight) ax = innerHeight - r.bottom;
+    if (r.right > innerWidth) ay = r.right - innerWidth; else if (r.left < 0) ay = r.left;
+  } else {
+    if (r.left < 0) ax = -r.left; else if (r.right > innerWidth) ax = innerWidth - r.right;
+    if (r.top < 0) ay = -r.top; else if (r.bottom > innerHeight) ay = innerHeight - r.bottom;
+  }
   if (ax || ay) { b.dx = Math.round((b.dx + ax) * 10) / 10; b.dy = Math.round((b.dy + ay) * 10) / 10; applyOne(n); }
 }
 function clampAll() { for (const n of Object.keys(layout.buttons)) clampOne(n); }
@@ -121,8 +128,10 @@ export function startLayoutEdit(onExit) {
   const onMove = (e) => {
     if (!drag || drag.id !== e.pointerId) return;
     const b = entry(drag.n);
-    b.dx = drag.dx + (e.clientX - drag.sx);
-    b.dy = drag.dy + (e.clientY - drag.sy);
+    const dcx = e.clientX - drag.sx;
+    const dcy = e.clientY - drag.sy;
+    b.dx = drag.dx + (isRotated() ? dcy : dcx);
+    b.dy = drag.dy + (isRotated() ? -dcx : dcy);
     applyOne(drag.n);
     clampOne(drag.n);
   };

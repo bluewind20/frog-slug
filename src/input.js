@@ -47,14 +47,25 @@ export class InputManager {
     };
 
     this._onBlur = () => {
+      // Touch devices (especially iPadOS Chrome/Safari) can emit spurious window.blur while still visible;
+      // keep held virtual stick/buttons intact until actual backgrounding (visibilitychange -> hidden).
+      if (this.touchMode && document.visibilityState === 'visible') return;
       this.down.clear();
+      if (this._touchHeld) this._touchHeld.clear();
       this.mouseDownLeft = false;
       this.mouseDownMiddle = false;
       this.mouseDownRight = false;
     };
 
+    const isRotatedLandscape = () => document.body.classList.contains('force-landscape');
     const toCanvasCoords = (e) => {
       const rect = canvas.getBoundingClientRect();
+      if (isRotatedLandscape()) {
+        return {
+          x: ((e.clientY - rect.top) / Math.max(1, rect.height)) * VIEW_WIDTH,
+          y: ((rect.right - e.clientX) / Math.max(1, rect.width)) * VIEW_HEIGHT,
+        };
+      }
       return {
         // logical 960x540 coordinates (canvas backing store may be hi-DPI scaled)
         x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * VIEW_WIDTH,
@@ -177,6 +188,11 @@ export class InputManager {
       return b ? { code: b.getAttribute('data-key'), rect: b.getBoundingClientRect() } : null;
     };
     const isTouchMode = () => document.body.classList.contains('is-touch');
+    const isRotated = () => document.body.classList.contains('force-landscape');
+    const toLocalPt = (clientX, clientY) => (isRotated()
+      ? { x: clientY, y: window.innerWidth - clientX }
+      : { x: clientX, y: clientY });
+    const localViewportWidth = () => (isRotated() ? window.innerHeight : window.innerWidth);
     const showStick = (on) => { base.style.opacity = on ? '1' : '0'; };
     const placeStick = (x, y, kx, ky) => {
       base.style.left = x + 'px';
@@ -221,12 +237,13 @@ export class InputManager {
         return;
       }
       if (!isTouchMode() || stick || e.pointerType === 'mouse') return;
-      if (e.clientX > window.innerWidth * TOUCH_STICK_ZONE_RATIO) return;
+      const lp = toLocalPt(e.clientX, e.clientY);
+      if (lp.x > localViewportWidth() * TOUCH_STICK_ZONE_RATIO) return;
       if (e.target && e.target.closest && e.target.closest('#touch-gear, #touch-menu, #touch-menu-backdrop')) return;
       e.preventDefault();
-      stick = { id: e.pointerId, cx: e.clientX, cy: e.clientY, dirs: new Set(), active: false, t0: performance.now(), moved: 0 };
+      stick = { id: e.pointerId, cx: lp.x, cy: lp.y, dirs: new Set(), active: false, t0: performance.now(), moved: 0 };
       showStick(true);
-      updateStick(e.clientX, e.clientY);
+      updateStick(lp.x, lp.y);
       sync();
     };
     const onMove = (e) => {
@@ -244,7 +261,8 @@ export class InputManager {
         sync();
       }
       if (stick && stick.id === e.pointerId) {
-        updateStick(e.clientX, e.clientY);
+        const lp = toLocalPt(e.clientX, e.clientY);
+        updateStick(lp.x, lp.y);
         sync();
       }
     };
@@ -270,6 +288,16 @@ export class InputManager {
     document.addEventListener('pointermove', onMove, { capture: true });
     document.addEventListener('pointerup', onUp, { capture: true });
     document.addEventListener('pointercancel', onUp, { capture: true });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'hidden') return;
+      btnPtrs.clear();
+      if (stick) { stick = null; showStick(false); }
+      this.down.clear();
+      this._touchHeld.clear();
+      this.mouseDownLeft = false;
+      this.mouseDownMiddle = false;
+      this.mouseDownRight = false;
+    });
   }
 
   anyDown(codes) {

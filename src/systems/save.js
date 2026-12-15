@@ -57,7 +57,7 @@ export function createDefaultSave() {
     ending: null,
     stats: { totalPowsRescued: 0, spared: 0, goatsSwallowed: 0, bulletsReturned: 0, screensSmashed: 0 },
     tutorials: {},
-    settings: { autoAim: false, hpTier: 'standard', autoFire: false, crt: false, crtDefaultOff: true, mute: false, difficulty: 'normal', keyScheme: 'classic' },
+    settings: { autoAim: false, hpTier: 'standard', autoFire: false, crt: false, crtDefaultOff: true, mute: false, difficulty: 'normal', keyScheme: 'classic', landscapeMode: false },
   };
 }
 
