@@ -3,7 +3,13 @@
 import { VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from '../constants.js';
 import { FUSION_WEAPONS } from './fusion.js';
 import { STAGE_ENV_STORIES, SISTER_LORE, getTotalSisterNotesCount } from './envNarrative.js';
-import { startComicCutscene, getStageIntroComicKey, getStageOutroComicKey } from './narrative.js';
+import {
+  startComicCutscene,
+  getStageIntroComicKey,
+  getStageOutroComicKey,
+  playComicSequence,
+  ALL_COMIC_KEYS,
+} from './narrative.js';
 import { STAGE_DEF_MAP, countAllHiddenZones } from '../stages/index.js';
 import { drawRouteIcon } from './routes.js';
 import { isTouchFont } from '../render/fontScale.js';
@@ -196,14 +202,30 @@ export function updateCodexInput(game) {
       }
     }
     if (cx.tab === 'sisters') {
-      if (mx >= 310 && mx <= 650 && my >= 440 && my <= 472) {
+      const returnToSistersCodex = () => {
+        game.returnToTitle();
+        game.openCodex('sisters');
+      };
+      // Bottom left: Replay Prologue
+      if (mx >= 122 && mx <= 470 && my >= 440 && my <= 472) {
         cx.open = false;
-        startComicCutscene(game, 'intro', () => game.returnToTitle(), {
-          ctaText: '按 Enter / 空格 / 点击 返回标题',
-          touchCtaText: '点击屏幕 返回标题',
+        startComicCutscene(game, 'intro', returnToSistersCodex, {
+          ctaText: '按 Enter / 空格 / 点击 返回图鉴',
+          touchCtaText: '点击屏幕 返回图鉴',
+          onCancel: returnToSistersCodex,
         });
         return true;
       }
+      // Bottom right: Watch all 17 comics in story order
+      if (mx >= 490 && mx <= 838 && my >= 440 && my <= 472) {
+        cx.open = false;
+        playComicSequence(game, ALL_COMIC_KEYS, returnToSistersCodex, {
+          lastCtaText: '按 Enter / 空格 / 点击 返回图鉴',
+          lastTouchCtaText: '点击屏幕 返回图鉴',
+        });
+        return true;
+      }
+      // Click any of the 8 stage cards to watch that stage's opening + ending comic(s)
       for (let i = 0; i < SISTER_STAGE_META.length; i++) {
         const col = i % 2;
         const row = Math.floor(i / 2);
@@ -211,27 +233,13 @@ export function updateCodexInput(game) {
         const by = 208 + row * 56;
         if (mx >= bx && mx <= bx + 354 && my >= by && my <= by + 48) {
           const meta = SISTER_STAGE_META[i];
-          const introKey = getStageIntroComicKey(meta.id);
-          const outroKey = getStageOutroComicKey(meta.id);
+          const keys = [getStageIntroComicKey(meta.id), getStageOutroComicKey(meta.id)];
+          if (meta.id === 'space') keys.push('space_peace');
           cx.open = false;
-          startComicCutscene(
-            game,
-            introKey,
-            () => {
-              if (outroKey) {
-                startComicCutscene(game, outroKey, () => game.returnToTitle(), {
-                  ctaText: '按 Enter / 空格 / 点击 返回标题',
-                  touchCtaText: '点击屏幕 返回标题',
-                });
-              } else {
-                game.returnToTitle();
-              }
-            },
-            {
-              ctaText: '按 Enter / 空格 / 点击 查看本关终幕漫画',
-              touchCtaText: '点击屏幕 查看本关终幕漫画',
-            }
-          );
+          playComicSequence(game, keys, returnToSistersCodex, {
+            lastCtaText: '按 Enter / 空格 / 点击 返回图鉴',
+            lastTouchCtaText: '点击屏幕 返回图鉴',
+          });
           return true;
         }
       }
@@ -514,31 +522,58 @@ export function renderCodexOverlay(ctx, game) {
       ctx.fillRect(bx, by, 354, 48);
       ctx.strokeRect(bx, by, 354, 48);
 
-      ctx.fillStyle = hasAny ? '#ffb8ec' : '#7b8a9b';
+      ctx.fillStyle = hasAny ? '#ffb8ec' : '#9bb0c6';
       ctx.font = '700 12px "Microsoft YaHei", sans-serif';
       ctx.textAlign = 'left';
-      ft(ctx, `${meta.label} (${foundEntries.length}/${allEntries.length})`, bx + 10, by + 19, 334);
+      ft(ctx, `${meta.label} (${foundEntries.length}/${allEntries.length})`, bx + 10, by + 19, 256);
 
       const preview = hasAny
-        ? (foundEntries[foundEntries.length - 1].sisterNote || '').slice(0, 26)
-        : '??? · 前往对应关卡探索路牌或打碎大屏幕';
-      ctx.fillStyle = hasAny ? '#e4d6f5' : '#677483';
+        ? (foundEntries[foundEntries.length - 1].sisterNote || '').slice(0, 21)
+        : '点击可直接看本关开篇与终幕漫画';
+      ctx.fillStyle = hasAny ? '#e4d6f5' : '#8094aa';
       ctx.font = '400 11px "Microsoft YaHei", sans-serif';
-      ft(ctx, preview, bx + 10, by + 39, 334);
+      ft(ctx, preview, bx + 10, by + 39, 256);
+
+      // Clear clickable comic replay pill on every stage card (M1~M8)
+      const pillX = bx + 274;
+      const pillY = by + 11;
+      ctx.fillStyle = hasAny ? '#6b295e' : '#3a2240';
+      ctx.strokeStyle = hasAny ? '#ffd84d' : '#ff9ae8';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(pillX, pillY, 72, 26, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fff2cc';
+      ctx.font = '700 11px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('▶ 看漫画', pillX + 36, pillY + 17);
     }
 
-    // Bottom button: Replay Intro Comic
+    // Bottom buttons: Replay Prologue (left) + Full 8-Stage Comic Theater (right)
     ctx.fillStyle = '#5c2352';
     ctx.strokeStyle = '#ff9ae8';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.roundRect(310, 440, 340, 32, 7);
+    ctx.roundRect(122, 440, 348, 32, 7);
     ctx.fill();
     ctx.stroke();
     ctx.fillStyle = '#fff0fb';
     ctx.font = '900 13px "Microsoft YaHei", sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('▶ 重温序章漫画（悦悦与欣欣）', 480, 461);
+    ctx.fillText('▶ 重温序章漫画（悦悦与欣欣）', 296, 461);
+
+    ctx.fillStyle = '#2d4d2c';
+    ctx.strokeStyle = '#ffd84d';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(490, 440, 348, 32, 7);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#fff5cc';
+    ctx.font = '900 13px "Microsoft YaHei", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('▶ 连播全 8 关漫画（17 套剧场）', 664, 461);
   }
 
   ctx.restore();

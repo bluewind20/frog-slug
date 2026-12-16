@@ -221,11 +221,70 @@ export const STAGE_COMICS = {
   },
 };
 
+export const ALL_COMIC_KEYS = Object.freeze([
+  'intro',
+  'valley',
+  'desert_intro',
+  'desert',
+  'oasis_intro',
+  'oasis',
+  'cave_intro',
+  'cave',
+  'ocean_intro',
+  'ocean',
+  'deepsea_intro',
+  'deepsea',
+  'sky_intro',
+  'sky',
+  'space_intro',
+  'space_victory',
+  'space_peace',
+]);
+
 export function preloadComicCutscene(game, comicKey) {
   const comic = STAGE_COMICS[comicKey];
   if (!comic) return Promise.resolve([]);
   const keys = comic.panels.map((p) => p.artKey).filter(Boolean);
   return game?.assets?.preloadKeys?.(keys) || Promise.resolve([]);
+}
+
+export function playComicSequence(game, keys, onDone, opts = {}) {
+  const valid = (Array.isArray(keys) ? keys : []).filter((k) => Boolean(STAGE_COMICS[k]));
+  if (valid.length === 0) {
+    if (onDone) onDone();
+    return false;
+  }
+  const finish = () => {
+    if (onDone) onDone();
+  };
+  const step = (idx) => {
+    const key = valid[idx];
+    const nextKey = valid[idx + 1];
+    if (nextKey) preloadComicCutscene(game, nextKey);
+    const isLast = idx >= valid.length - 1;
+    const progress = valid.length > 1 ? ` (${idx + 1}/${valid.length})` : '';
+    const ctaText = isLast
+      ? (opts.lastCtaText || `按 Enter / 空格 / 点击 返回${progress}`)
+      : `按 Enter / 空格 / 点击 下一话${progress}  ·  Esc 返回`;
+    const touchCtaText = isLast
+      ? (opts.lastTouchCtaText || `点击屏幕 返回${progress}`)
+      : `点击屏幕 下一话${progress}`;
+    startComicCutscene(
+      game,
+      key,
+      () => {
+        if (isLast) finish();
+        else step(idx + 1);
+      },
+      {
+        ctaText,
+        touchCtaText,
+        onCancel: finish,
+      }
+    );
+  };
+  step(0);
+  return true;
 }
 
 export function createNarrativeState() {
@@ -254,6 +313,7 @@ export function startComicCutscene(game, comicKey, onDone, opts = {}) {
     panelIndex: comic.panels.length, // reveal all panels cleanly with highlight
     timer: 0,
     onDone: onDone || null,
+    onCancel: opts?.onCancel || null,
     ctaText: opts?.ctaText || null,
     touchCtaText: opts?.touchCtaText || null,
   };
@@ -301,6 +361,14 @@ export function updateComicCutscene(game, dt) {
   const n = game.narrative;
   if (!n || !n.active) return;
   n.timer = (n.timer || 0) + dt;
+  if (n.timer > 0.25 && n.onCancel && game.input.pausePressed) {
+    const cancelCb = n.onCancel;
+    n.active = false;
+    n.onDone = null;
+    n.onCancel = null;
+    cancelCb();
+    return;
+  }
   if (
     n.timer > 0.25 &&
     (game.input.startPressed || game.input.jumpPressed || game.input.mouseJustLeft || game.input.pausePressed)
@@ -308,6 +376,7 @@ export function updateComicCutscene(game, dt) {
     const cb = n.onDone;
     n.active = false;
     n.onDone = null;
+    n.onCancel = null;
     if (cb) cb();
     else game.returnToTitle();
   }

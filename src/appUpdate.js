@@ -71,3 +71,25 @@ export function installUpdateButton(panel, beforeClick) {
   panel.appendChild(b);
   return b;
 }
+
+// 桌面端顶部栏「更新」按钮 + 后台新 SW 就绪自动刷新（避免桌面端一直停留在旧缓存）
+export function installDesktopUpdate(btn) {
+  if (btn) {
+    btn.addEventListener('click', () => {
+      forceUpdate(btn);
+      btn.blur();
+    });
+  }
+  if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) return;
+      const g = window.__FROG_SLUG__;
+      if (g && g.state === 'title') location.reload();
+      else if (btn) {
+        btn.textContent = '有新版·更新';
+        btn.classList.add('has-update');
+      }
+    });
+  }
+}

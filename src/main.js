@@ -11,6 +11,7 @@ import { VEHICLE_DEFS, vehicleDef, describeVehicle } from './systems/vehicles.js
 import { spawnSkit } from './systems/idleSkits.js';
 import { breakBossPart, bossHitTest } from './bosses/bossParts.js';
 import { initTouchLayout } from './touchLayout.js';
+import { installDesktopUpdate } from './appUpdate.js';
 import { IS_TOUCH_DEV } from './touchDetect.js';
 import { installFontScale } from './render/fontScale.js';
 import { createPerfGovernor, PERF_TIERS } from './perfGovernor.js';
@@ -29,6 +30,7 @@ const btnCrt = document.getElementById('btn-crt');
 const btnMute = document.getElementById('btn-mute');
 const btnPause = document.getElementById('btn-pause');
 const btnDeskFs = document.getElementById('desk-fullscreen');
+const btnDeskUpd = document.getElementById('desk-update');
 const arcadeShell = document.getElementById('arcade-shell');
 const topBarEl = document.querySelector('.top-bar');
 const bottomBarEl = document.querySelector('.bottom-bar');
@@ -416,6 +418,7 @@ async function boot() {
     }
   });
   if (!IS_TOUCH_DEV) {
+    installDesktopUpdate(btnDeskUpd);
     window.addEventListener('blur', () => {
       if (game.state === 'playing') {
         game.pauseForBackground();
