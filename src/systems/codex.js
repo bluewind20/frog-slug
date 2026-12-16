@@ -3,7 +3,7 @@
 import { VIEW_WIDTH, VIEW_HEIGHT, GROUND_Y } from '../constants.js';
 import { FUSION_WEAPONS } from './fusion.js';
 import { STAGE_ENV_STORIES, SISTER_LORE, getTotalSisterNotesCount } from './envNarrative.js';
-import { startComicCutscene } from './narrative.js';
+import { startComicCutscene, getStageIntroComicKey, getStageOutroComicKey } from './narrative.js';
 import { STAGE_DEF_MAP, countAllHiddenZones } from '../stages/index.js';
 import { drawRouteIcon } from './routes.js';
 import { isTouchFont } from '../render/fontScale.js';
@@ -195,10 +195,46 @@ export function updateCodexInput(game) {
         if (mx >= t.x && mx <= t.x + CODEX_TAB_W) cx.tab = t.id;
       }
     }
-    if (cx.tab === 'sisters' && mx >= 310 && mx <= 650 && my >= 440 && my <= 472) {
-      cx.open = false;
-      startComicCutscene(game, 'intro', () => game.returnToTitle());
-      return true;
+    if (cx.tab === 'sisters') {
+      if (mx >= 310 && mx <= 650 && my >= 440 && my <= 472) {
+        cx.open = false;
+        startComicCutscene(game, 'intro', () => game.returnToTitle(), {
+          ctaText: '按 Enter / 空格 / 点击 返回标题',
+          touchCtaText: '点击屏幕 返回标题',
+        });
+        return true;
+      }
+      for (let i = 0; i < SISTER_STAGE_META.length; i++) {
+        const col = i % 2;
+        const row = Math.floor(i / 2);
+        const bx = 122 + col * 362;
+        const by = 208 + row * 56;
+        if (mx >= bx && mx <= bx + 354 && my >= by && my <= by + 48) {
+          const meta = SISTER_STAGE_META[i];
+          const introKey = getStageIntroComicKey(meta.id);
+          const outroKey = getStageOutroComicKey(meta.id);
+          cx.open = false;
+          startComicCutscene(
+            game,
+            introKey,
+            () => {
+              if (outroKey) {
+                startComicCutscene(game, outroKey, () => game.returnToTitle(), {
+                  ctaText: '按 Enter / 空格 / 点击 返回标题',
+                  touchCtaText: '点击屏幕 返回标题',
+                });
+              } else {
+                game.returnToTitle();
+              }
+            },
+            {
+              ctaText: '按 Enter / 空格 / 点击 查看本关终幕漫画',
+              touchCtaText: '点击屏幕 查看本关终幕漫画',
+            }
+          );
+          return true;
+        }
+      }
     }
   }
   return true;
@@ -458,7 +494,7 @@ export function renderCodexOverlay(ctx, game) {
     );
     ctx.fillStyle = '#ffd84d';
     ctx.font = '700 11px "Microsoft YaHei", Consolas, sans-serif';
-    ft(ctx, `已发现姐妹彩蛋 ${savedNotes.length}/${totalNotes}  ·  已打爆大屏幕 ${smashed} 台`, 134, 192, 700);
+    ft(ctx, `已发现姐妹彩蛋 ${savedNotes.length}/${totalNotes}  ·  已打爆大屏幕 ${smashed} 台  ·  点击任意关卡可重温开篇与终幕漫画`, 134, 192, 700);
 
     // 8 Stage Sister Memory Cards (2x4)
     for (let i = 0; i < SISTER_STAGE_META.length; i++) {

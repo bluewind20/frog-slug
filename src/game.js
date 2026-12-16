@@ -134,6 +134,10 @@ import {
   updateCodexInput,
 } from './systems/codex.js';
 import {
+  STAGE_COMICS,
+  getStageIntroComicKey,
+  getStageOutroComicKey,
+  preloadComicCutscene,
   createNarrativeState,
   startComicCutscene,
   canOfferGrassToEmperor,
@@ -725,6 +729,21 @@ export class FrogSlugGame {
     return enterMode(this, 'campaign', { stageIndex, preserveCampaign });
   }
 
+  startStageWithIntro(stageIndex = this.selectedStage, preserveCampaign = false) {
+    const idx = Math.max(0, Math.min(STAGES.length - 1, stageIndex));
+    const st = STAGES[idx];
+    const introKey = getStageIntroComicKey(st?.id);
+    if (introKey && STAGE_COMICS[introKey]) {
+      this.audio?.stopBgm?.();
+      startComicCutscene(this, introKey, () => {
+        this.startNewGame(idx, preserveCampaign);
+      });
+      return true;
+    }
+    this.startNewGame(idx, preserveCampaign);
+    return false;
+  }
+
   // W6-S5 / E5: only opts.major banners are big center text; others default <=1.2s unless opts.keepDuration; explicit opts.priority protects tutorial banners
   showBanner(title, sub = '', color = '#fff26b', duration = 2.0, style = 'normal', opts = {}) {
     const major = !!(opts && opts.major);
@@ -853,11 +872,15 @@ export class FrogSlugGame {
           this.returnToTitle();
         } else if (this.stageIndex < STAGES.length - 1) {
           const nextIdx = this.stageIndex + 1;
+          const nextIntroKey = getStageIntroComicKey(STAGES[nextIdx]?.id);
+          if (this.mode?.type !== 'arcade' && nextIntroKey) {
+            preloadComicCutscene(this, nextIntroKey);
+          }
           startComicCutscene(this, this.stage.id, () => {
             if (this.mode?.type === 'arcade') {
               enterMode(this, 'arcade', { stageIndex: nextIdx, preserveCampaign: true });
             } else {
-              this.startNewGame(nextIdx, true);
+              this.startStageWithIntro(nextIdx, true);
             }
           });
         } else {
@@ -1126,7 +1149,10 @@ export class FrogSlugGame {
       return;
     }
     if (this.input.justPressed.has('KeyI')) {
-      startComicCutscene(this, 'intro', () => this.returnToTitle());
+      startComicCutscene(this, 'intro', () => this.returnToTitle(), {
+        ctaText: '按 Enter / 空格 / 点击 返回标题',
+        touchCtaText: '点击屏幕 返回标题',
+      });
       return;
     }
     if (this.input.justPressed.has('F1')) {
@@ -1202,7 +1228,10 @@ export class FrogSlugGame {
       }
       // W3-M2: Click Intro Story comic shortcut pill on title screen
       if (inR(tr.intro)) {
-        startComicCutscene(this, 'intro', () => this.returnToTitle());
+        startComicCutscene(this, 'intro', () => this.returnToTitle(), {
+          ctaText: '按 Enter / 空格 / 点击 返回标题',
+          touchCtaText: '点击屏幕 返回标题',
+        });
         return;
       }
       // W2-M1: Click Difficulty Toggle pill on title screen
@@ -1226,23 +1255,24 @@ export class FrogSlugGame {
             break;
           }
           if (this.selectedStage === rc.index) {
-            this.startNewGame(this.selectedStage, false);
+            this.startStageWithIntro(this.selectedStage, false);
             return;
           }
           this.selectedStage = rc.index;
+          preloadComicCutscene(this, getStageIntroComicKey(STAGES[this.selectedStage]?.id));
           this.audio.playStageSelect();
           clickedCard = true;
           break;
         }
       }
       if (!clickedCard && inR(tr.start) && this.saveSystem.isStageUnlocked(this.selectedStage, STAGES, this.unlockAll)) {
-        this.startNewGame(this.selectedStage, false);
+        this.startStageWithIntro(this.selectedStage, false);
         return;
       }
     }
 
     if (this.input.startPressed && this.saveSystem.isStageUnlocked(this.selectedStage, STAGES, this.unlockAll)) {
-      this.startNewGame(this.selectedStage, false);
+      this.startStageWithIntro(this.selectedStage, false);
     }
   }
 

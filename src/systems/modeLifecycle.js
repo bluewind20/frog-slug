@@ -10,7 +10,7 @@ import {
   onExtraModeBossCleared,
 } from './modes.js';
 import { computeStageClearSummary } from './scoring.js';
-import { recordVictoryEnding } from './narrative.js';
+import { recordVictoryEnding, getStageOutroComicKey, preloadComicCutscene } from './narrative.js';
 import { getDifficultyProfile, isHardModeActive } from './difficulty.js';
 import { getDailyClearCoins } from './economy.js';
 
@@ -283,5 +283,6 @@ export function settleModeBossVictory(game) {
   game.scoring.lastSummary = summary;
   game.scoring.revealTimer = 0;
   game.scoring.revealSkipped = false;
+  preloadComicCutscene(game, getStageOutroComicKey(game.stage?.id));
   game.state = 'victory';
 }
